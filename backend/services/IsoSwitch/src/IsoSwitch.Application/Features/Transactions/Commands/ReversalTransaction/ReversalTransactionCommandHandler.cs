@@ -14,14 +14,14 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
     private readonly ConnectorRegistry _registry;
     private readonly IHsmService _hsmSvc;
     private readonly ISwitchEventPublisher _publisher;
-    private readonly IIsoAuditService _audit;
+    private readonly ILinkedReversalAudit _audit;
 
     public ReversalTransactionCommandHandler(
         IsoSwitchDbContext db,
         ConnectorRegistry registry,
         IHsmService hsmSvc,
         ISwitchEventPublisher publisher,
-        IIsoAuditService audit)
+        ILinkedReversalAudit audit)
     {
         _db = db;
         _registry = registry;
@@ -32,6 +32,9 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
 
     public async Task<ReversalTransactionResult> Handle(ReversalTransactionCommand request, CancellationToken ct)
     {
+        if (request.IdempotencyKey == Guid.Empty)
+            throw new ArgumentException("A reversal identity is required.", nameof(request));
+
         // 1. Find Original Transaction
         var tx = await _db.Transactions.FirstOrDefaultAsync(x => x.TraceId == request.OriginalTraceId, ct);
         
@@ -92,7 +95,7 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
         }
 
         // 4. Audit and Publish
-        await _audit.LogAsync(traceId, "IN", resp, ct);
+        await _audit.LogReversalAsync(traceId, request.IdempotencyKey, resp, ct);
         await _publisher.PublishIsoAsync(traceId, new { type = "sw.iso.received", traceId, mti = resp.Mti, connectorId, at = DateTimeOffset.UtcNow }, ct);
 
         var rc = resp.Fields.TryGetValue(39, out var code) ? code : "XX";

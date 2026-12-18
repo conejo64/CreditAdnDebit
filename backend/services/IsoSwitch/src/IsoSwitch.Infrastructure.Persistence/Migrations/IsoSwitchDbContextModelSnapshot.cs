@@ -253,6 +253,9 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
 
+                    b.Property<Guid?>("ReversalId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("FieldsJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -274,7 +277,14 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
                     b.HasIndex("Mti");
 
                     b.HasIndex("TraceId", "Direction")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("UX_iso_logs_original")
+                        .HasFilter("\"ReversalId\" IS NULL");
+
+                    b.HasIndex("TraceId", "Direction", "ReversalId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_iso_logs_reversal")
+                        .HasFilter("\"ReversalId\" IS NOT NULL");
 
                     b.ToTable("iso_message_logs", (string)null);
                 });

@@ -17,7 +17,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
     private readonly ConnectorRegistry _registry;
     private readonly IHsmService _macSvc;
     private readonly ISwitchEventPublisher _publisher;
-    private readonly IIsoAuditService _audit;
+    private readonly ILinkedReversalAudit _audit;
     private readonly IAcquirerConnector _connector;
     private readonly ReversalTransactionCommandHandler _sut;
 
@@ -32,7 +32,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         _registry = new ConnectorRegistry(new[] { _connector }, config);
         _macSvc = Substitute.For<IHsmService>();
         _publisher = Substitute.For<ISwitchEventPublisher>();
-        _audit = Substitute.For<IIsoAuditService>();
+        _audit = Substitute.For<ILinkedReversalAudit>();
 
         _sut = new ReversalTransactionCommandHandler(_db, _registry, _macSvc, _publisher, _audit);
     }
@@ -58,7 +58,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         _db.Transactions.Add(originalTx);
         await _db.SaveChangesAsync();
 
-        var command = new ReversalTransactionCommand(OriginalTraceId: originalTraceId);
+        var command = new ReversalTransactionCommand(OriginalTraceId: originalTraceId, IdempotencyKey: Guid.NewGuid());
 
         var responseIso = new IsoMessage { Mti = "0410" };
         responseIso.Set(39, "00");
@@ -70,6 +70,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         var result = await _sut.Handle(command, CancellationToken.None);
 
         // Assert
+        await _audit.Received(1).LogReversalAsync(originalTraceId, command.IdempotencyKey, responseIso, Arg.Any<CancellationToken>());
         result.Status.Should().Be("REVERSED");
         result.ReversalResponseCode.Should().Be("00");
 
@@ -96,7 +97,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         _db.Transactions.Add(tx);
         await _db.SaveChangesAsync();
 
-        var command = new ReversalTransactionCommand(OriginalTraceId: traceId);
+        var command = new ReversalTransactionCommand(OriginalTraceId: traceId, IdempotencyKey: Guid.NewGuid());
 
         // Act
         var result = await _sut.Handle(command, CancellationToken.None);
@@ -110,7 +111,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
     public async Task Handle_TransactionNotFound_ShouldThrow()
     {
         // Arrange
-        var command = new ReversalTransactionCommand(OriginalTraceId: "non-existent");
+        var command = new ReversalTransactionCommand(OriginalTraceId: "non-existent", IdempotencyKey: Guid.NewGuid());
 
         // Act
         var act = () => _sut.Handle(command, CancellationToken.None);
@@ -141,7 +142,7 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         _connector.ReversalAsync(Arg.Any<IsoMessage>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<IsoMessage>(new Exception("Connector Error")));
 
-        var command = new ReversalTransactionCommand(traceId);
+        var command = new ReversalTransactionCommand(traceId, IdempotencyKey: Guid.NewGuid());
 
         // Act
         var act = () => _sut.Handle(command, CancellationToken.None);
