@@ -338,6 +338,11 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, I
         if (user is null)
             return PasswordCheckGuard.GenericUnauthorized();
 
+        // Reject without revoking: lockout can also be triggered by someone else's failed logins,
+        // and that must not destroy the user's session. An administrative block revokes explicitly.
+        if (await _users.IsLockedOutAsync(user))
+            return PasswordCheckGuard.GenericUnauthorized();
+
         // rotate — the successor stays in the same family
         stored.RevokedOn = DateTimeOffset.UtcNow;
         var newRefresh = _tokens.GenerateRefreshToken();

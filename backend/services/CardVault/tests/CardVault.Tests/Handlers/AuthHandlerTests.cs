@@ -464,6 +464,27 @@ public sealed class AuthHandlerTests : IDisposable
         await _userManager.DidNotReceive().FindByIdAsync(Arg.Any<string>());
     }
 
+    [Theory]
+    [InlineData(true, 401)]
+    [InlineData(false, 200)]
+    public async Task RefreshToken_ActiveToken_RotatesOnlyWhenTheUserIsNotLockedOut(bool lockedOut, int expectedStatus)
+    {
+        var user = new AppUser { Id = "u-lock", UserName = "lock@demo.com", Email = "lock@demo.com" };
+        _userManager.FindByIdAsync(user.Id).Returns(user);
+        _userManager.IsLockedOutAsync(user).Returns(lockedOut);
+        var raw = await SeedTokenAsync(user.Id, Guid.NewGuid());
+
+        var result = await NewRefreshHandler().Handle(
+            new RefreshTokenCommand(new CardVault.Application.Contracts.RefreshRequest(raw)),
+            CancellationToken.None);
+
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(expectedStatus);
+        var rows = await _idDb.RefreshTokens.AsNoTracking().ToListAsync();
+        rows.Should().HaveCount(lockedOut ? 1 : 2);
+        var presented = rows.Single(r => r.TokenHash == TokenService.HashRefreshToken(raw));
+        (presented.RevokedOn is null).Should().Be(lockedOut, "a lockout rejects without destroying the session");
+    }
+
     [Fact]
     public async Task RefreshToken_PresentingTheRevokedTokenTwice_AuditsEachDetection_WithoutFailing()
     {

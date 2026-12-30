@@ -74,10 +74,10 @@ public class PasswordResetService : IPasswordResetService
 
         await _idDb.SaveChangesAsync(ct);
 
-        // ADR-4 stub: in production this would send an email via notification provider
+        // The token is a credential: never log it or its hash. No delivery channel exists yet.
         _logger.LogWarning(
-            "PASSWORD_RESET_STUB: userId={UserId} token={Token} — send via email in production.",
-            user.Id, rawToken);
+            "Password reset token created for user {UserId}, but no delivery channel is configured.",
+            user.Id);
 
         return rawToken;
     }
@@ -108,11 +108,7 @@ public class PasswordResetService : IPasswordResetService
         record.UsedOn = DateTimeOffset.UtcNow;
 
         // Revoke all active refresh tokens — invalidates existing sessions (spec IAM-PR-3-S1)
-        var activeRefreshTokens = await _idDb.RefreshTokens
-            .Where(r => r.UserId == record.UserId && r.RevokedOn == null)
-            .ToListAsync(ct);
-        foreach (var rt in activeRefreshTokens)
-            rt.RevokedOn = DateTimeOffset.UtcNow;
+        await _idDb.RevokeActiveForUserAsync(record.UserId, ct);
 
         await _idDb.SaveChangesAsync(ct);
 

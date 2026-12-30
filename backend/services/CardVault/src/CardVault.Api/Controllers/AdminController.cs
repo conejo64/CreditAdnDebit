@@ -21,6 +21,7 @@ public class AdminController : ControllerBase
     private readonly UserManager<AppUser> _users;
     private readonly RoleManager<IdentityRole> _roles;
     private readonly TokenService _tokens;
+    private readonly IdentityAppDbContext _idDb;
     private readonly AuditService _audit;
     private readonly ILogger<AdminController> _logger;
 
@@ -28,12 +29,14 @@ public class AdminController : ControllerBase
         UserManager<AppUser> users,
         RoleManager<IdentityRole> roles,
         TokenService tokens,
+        IdentityAppDbContext idDb,
         AuditService audit,
         ILogger<AdminController> logger)
     {
         _users = users;
         _roles = roles;
         _tokens = tokens;
+        _idDb = idDb;
         _audit = audit;
         _logger = logger;
     }
@@ -199,6 +202,7 @@ public class AdminController : ControllerBase
             return BadRequest(enabled.Errors);
         }
 
+        await RevokeSessionsAsync(user.Id);
         await AuditSucceededAsync(AuditEvents.UserBlocked, UserTarget(user),
             LockoutChange(lockoutEndBefore, user.LockoutEnd));
         return Ok(await BuildAdminUserResponseAsync(user));
@@ -247,6 +251,7 @@ public class AdminController : ControllerBase
             return BadRequest(result.Errors);
         }
 
+        await RevokeSessionsAsync(user.Id);
         await AuditSucceededAsync(AuditEvents.UserPasswordReset, UserTarget(user), null);
         return NoContent();
     }
@@ -612,6 +617,13 @@ public class AdminController : ControllerBase
     private static object UserTarget(AppUser user) => UserTarget(user.Id, user.Email);
 
     private static object RoleTarget(string? roleName) => new { roleName };
+
+    private async Task RevokeSessionsAsync(string userId)
+    {
+        // Not tied to the request: once the account changed, the sessions must end.
+        await _idDb.RevokeActiveForUserAsync(userId, CancellationToken.None);
+        await _idDb.SaveChangesAsync(CancellationToken.None);
+    }
 
     private static object LockoutChange(DateTimeOffset? before, DateTimeOffset? after) =>
         new { lockoutEndBefore = before, lockoutEndAfter = after };
