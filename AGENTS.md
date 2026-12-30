@@ -16,6 +16,10 @@ This repository uses OpenSpec-style spec-driven development for substantive chan
 
 Small refactors, typo fixes, or non-behavioral maintenance can skip the proposal step, but they should still respect the current specs and project context.
 
+## Build and Verification
+
+Builds and tests are permitted when needed to implement or verify an authorized change. Prefer focused checks, disclose their results, and do not treat stale binaries as evidence for changed source. A task-specific restriction or a later explicit user instruction takes precedence over this general rule.
+
 ## Repository Scope
 
 - Primary scope: banking backend services under `backend/`
