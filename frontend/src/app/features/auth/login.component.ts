@@ -34,9 +34,6 @@ import { AuthService } from '../../core/auth.service';
       <div class="login-container">
         <div class="card login-card glass-panel">
           <div class="login-header">
-            <div class="logo">
-              <span class="material-symbols-rounded">account_balance</span>
-            </div>
             <h1>Bienvenido a Zitron</h1>
             <p class="subtitle">Ingresa a tu cuenta para continuar</p>
           </div>
@@ -170,25 +167,18 @@ import { AuthService } from '../../core/auth.service';
   `,
   styles: [`
     :host {
-      --primary-gradient: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%);
-      --surface-glass: rgba(255, 255, 255, 0.85);
-      --border-glass: rgba(255, 255, 255, 0.4);
-      --shadow-glass: 0 8px 32px 0 rgba(31, 38, 135, 0.07);
       --text-main: #1e293b;
       --text-muted: #64748b;
       --error-color: #ef4444;
       --error-bg: #fef2f2;
-      --radius-xl: 20px;
       --radius-lg: 12px;
       --transition-core: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
     }
 
     .login-wrapper {
       min-height: 100vh;
-      display: flex;
       align-items: center;
       justify-content: center;
-      background: #f1f5f9;
       position: relative;
       overflow: hidden;
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -198,84 +188,32 @@ import { AuthService } from '../../core/auth.service';
     .glass-orb {
       position: absolute;
       border-radius: 50%;
-      filter: blur(80px);
       z-index: 0;
-      animation: float 10s infinite alternate ease-in-out;
-    }
-
-    .orb-1 {
-      width: 400px;
-      height: 400px;
-      background: rgba(79, 70, 229, 0.3);
-      top: -100px;
-      right: -100px;
-    }
-
-    .orb-2 {
-      width: 350px;
-      height: 350px;
-      background: rgba(59, 130, 246, 0.25);
-      bottom: -150px;
-      left: -50px;
-      animation-delay: -5s;
-    }
-
-    @keyframes float {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(30px, 40px) scale(1.1); }
     }
 
     .login-container {
       width: 100%;
-      max-width: 420px;
-      padding: 1rem;
       position: relative;
       z-index: 1;
     }
 
     .glass-panel {
-      background: var(--surface-glass);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--border-glass);
-      border-radius: var(--radius-xl);
-      box-shadow: var(--shadow-glass);
-      padding: 2.5rem 2rem;
     }
 
     .login-header {
-      text-align: center;
       margin-bottom: 2rem;
     }
 
-    .logo {
-      width: 56px;
-      height: 56px;
-      background: var(--primary-gradient);
-      color: white;
-      border-radius: var(--radius-lg);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 1.25rem;
-      box-shadow: 0 10px 15px -3px rgba(79, 70, 229, 0.3);
-    }
-
-    .logo .material-symbols-rounded {
-      font-size: 28px;
-    }
-
     .login-header h1 {
-      font-size: 1.5rem;
       font-weight: 700;
       margin-bottom: 0.25rem;
-      color: var(--text-main);
       letter-spacing: -0.025em;
     }
 
     .subtitle {
       color: var(--text-muted);
-      font-size: 0.9rem;
     }
 
     .input-group {
@@ -306,10 +244,8 @@ import { AuthService } from '../../core/auth.service';
 
     .form-control {
       width: 100%;
-      background: rgba(255, 255, 255, 0.7);
       border: 1px solid #e2e8f0;
       padding: 0.75rem 1rem 0.75rem 2.75rem;
-      border-radius: var(--radius-lg);
       font-size: 0.95rem;
       color: var(--text-main);
       transition: var(--transition-core);
@@ -323,8 +259,6 @@ import { AuthService } from '../../core/auth.service';
 
     .form-control:focus {
       background: #ffffff;
-      border-color: #6366f1;
-      box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
     }
 
     .form-control:focus ~ .icon,
@@ -399,14 +333,13 @@ import { AuthService } from '../../core/auth.service';
       cursor: pointer;
     }
 
-    .forgot-password, .link-styled {
-      color: #4f46e5;
+    .forgot-password {
       text-decoration: none;
       font-weight: 600;
       transition: var(--transition-core);
     }
 
-    .forgot-password:hover, .link-styled:hover {
+    .forgot-password:hover {
       color: #312e81;
       text-decoration: underline;
     }
@@ -431,16 +364,13 @@ import { AuthService } from '../../core/auth.service';
       font-size: 1rem;
       font-weight: 600;
       color: white;
-      background: var(--primary-gradient);
       border: none;
-      border-radius: var(--radius-lg);
       cursor: pointer;
       transition: var(--transition-core);
       display: flex;
       justify-content: center;
       align-items: center;
       gap: 0.5rem;
-      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
     }
 
     .btn-primary:not(:disabled):hover {
@@ -479,7 +409,6 @@ import { AuthService } from '../../core/auth.service';
       margin-top: 1rem;
       background: none;
       border: none;
-      color: #4f46e5;
       font-weight: 600;
       font-size: 0.85rem;
       cursor: pointer;
@@ -527,8 +456,8 @@ import { AuthService } from '../../core/auth.service';
       background: linear-gradient(125deg, #0d1a30 0%, #1a3456 55%, #101d32 100%);
       color: #f8fafc;
     }
-    .glass-orb { filter: none; background: transparent; border: 1px solid rgba(160, 185, 220, .1); animation: none; }
-    .orb-1 { width: 520px; height: 520px; top: -210px; left: -120px; right: auto; }
+    .glass-orb { border: 1px solid rgba(160, 185, 220, .1); }
+    .orb-1 { width: 520px; height: 520px; top: -210px; left: -120px; }
     .orb-2 { width: 420px; height: 420px; bottom: -220px; left: 18%; }
     .platform-intro { position: relative; z-index: 1; display: flex; flex-direction: column; align-self: stretch; max-width: 580px; }
     .brand-mark { display: flex; align-items: center; gap: .8rem; font-size: 1.4rem; font-weight: 750; letter-spacing: -.04em; }
@@ -548,14 +477,11 @@ import { AuthService } from '../../core/auth.service';
     .intro-footer { margin: 2rem 0 0; color: #8da4c3; font-size: .68rem; letter-spacing: .12em; }
     .login-container { justify-self: center; max-width: 560px; padding: 0; }
     .glass-panel { background: #fff; border: 1px solid rgba(255, 255, 255, .8); border-radius: 18px; padding: clamp(1.75rem, 3vw, 3rem); box-shadow: 0 28px 70px rgba(4, 12, 27, .24); }
-    .login-header { text-align: left; }
-    .login-header .logo { display: none; }
     .login-header h1 { font-size: 1.8rem; color: #101d32; }
     .login-header .subtitle { font-size: .95rem; line-height: 1.5; }
     .form-control { min-height: 56px; background: #fff; border-color: #cbd5e1; border-radius: 8px; }
     .form-control:focus { border-color: #2875de; box-shadow: 0 0 0 4px rgba(40, 117, 222, .13); }
     .btn-primary { min-height: 54px; background: #216dce; box-shadow: none; border-radius: 8px; }
-    .btn-primary:disabled { background: #cbd5e1; }
     .forgot-password, .link-button { color: #1d64c9; }
     .login-footer { padding-top: 1.4rem; border-top: 1px solid #edf1f6; color: var(--text-muted); }
     @media (max-width: 800px) {
@@ -565,7 +491,6 @@ import { AuthService } from '../../core/auth.service';
       .intro-copy h2 { font-size: clamp(2rem, 8vw, 3rem); }
       .intro-copy p { font-size: .95rem; }
       .capability-list, .intro-footer { display: none; }
-      .login-container { max-width: 560px; }
     }
     @media (max-width: 420px) {
       .login-wrapper { padding: 1rem; }
