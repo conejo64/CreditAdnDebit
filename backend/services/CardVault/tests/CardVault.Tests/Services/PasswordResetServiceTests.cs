@@ -71,6 +71,30 @@ public sealed class PasswordResetServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateToken_ExistingUser_NeverLogsTheTokenOrItsHash()
+    {
+        var user = new AppUser { Id = "user-log", Email = "log@demo.com", UserName = "log@demo.com" };
+        _userManager.FindByEmailAsync(user.Email).Returns(user);
+        var logger = new CapturingLogger();
+        var svc = new PasswordResetService(_idDb, _userManager, logger);
+
+        var token = await svc.CreateTokenAsync(user.Email, CancellationToken.None);
+
+        token.Should().NotBeNullOrWhiteSpace();
+        logger.Messages.Should().NotContain(m =>
+            m.Contains(token) || m.Contains(PasswordResetService.ComputeHash(token)));
+    }
+
+    private sealed class CapturingLogger : ILogger<PasswordResetService>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
+
+    [Fact]
     public async Task CreateToken_ExistingUser_ShouldPersistHashedTokenInDb()
     {
         // Arrange

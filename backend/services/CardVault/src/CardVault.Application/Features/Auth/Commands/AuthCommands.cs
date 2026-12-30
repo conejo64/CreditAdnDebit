@@ -338,6 +338,11 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, I
         if (user is null)
             return PasswordCheckGuard.GenericUnauthorized();
 
+        // Reject without revoking: lockout can also be triggered by someone else's failed logins,
+        // and that must not destroy the user's session. An administrative block revokes explicitly.
+        if (await _users.IsLockedOutAsync(user))
+            return PasswordCheckGuard.GenericUnauthorized();
+
         // rotate — the successor stays in the same family
         stored.RevokedOn = DateTimeOffset.UtcNow;
         var newRefresh = _tokens.GenerateRefreshToken();
@@ -347,7 +352,20 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, I
         _idDb.RefreshTokens.Add(RefreshTokenPolicy.NewToken(user.Id, newHash, stored.FamilyId, _config));
 
         var access = await _tokens.CreateAccessTokenAsync(user);
-        await _idDb.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _idDb.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Another request rotated or revoked this token first, so by now it is a revoked
+            // token being presented: same outcome as if the two requests had run in sequence.
+            _idDb.ChangeTracker.Clear();
+            var current = await _idDb.RefreshTokens.FirstOrDefaultAsync(x => x.Id == stored.Id, cancellationToken);
+            if (current is not null)
+                await RevokeFamilyForReuseAsync(current, cancellationToken);
+            return PasswordCheckGuard.GenericUnauthorized();
+        }
 
         var authenticatedUser = await _tokens.BuildAuthenticatedUserAsync(user);
         return Results.Ok(new AuthSessionResponse(false, access, newRefresh, "OK", authenticatedUser));
@@ -359,15 +377,8 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, I
         // A family never spans users, so the user is always part of the predicate. Tokens issued
         // before the family identifier existed share Guid.Empty; that is "no family", and reuse of
         // one of them revokes only the presenting user's legacy tokens, never another user's.
-        var live = await _idDb.RefreshTokens
-            .Where(x => x.UserId == presented.UserId
-                        && x.FamilyId == presented.FamilyId
-                        && x.RevokedOn == null)
-            .ToListAsync(cancellationToken);
-        foreach (var token in live)
-            token.RevokedOn = now;
-        if (live.Count > 0)
-            await _idDb.SaveChangesAsync(cancellationToken);
+        var revoked = await _idDb.RevokeActiveAsync(
+            x => x.UserId == presented.UserId && x.FamilyId == presented.FamilyId, cancellationToken);
 
         // Identity (SQL Server) and audit (PostgreSQL) are separate stores: revoke first so a
         // failing audit write can never leave the family alive.
@@ -377,7 +388,7 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, I
             familyId = presented.FamilyId,
             presentedTokenCreatedOn = presented.CreatedOn,
             presentedTokenRevokedOn = presented.RevokedOn,
-            revokedTokens = live.Count,
+            revokedTokens = revoked,
             detectedOn = now
         }, correlationId: null, traceId: null, cancellationToken);
     }
@@ -405,10 +416,15 @@ public class LogoutCommandHandler : IRequestHandler<LogoutCommand, IResult>
         {
             var hash = _tokens.HashRefreshToken(request.RefreshToken);
             var stored = await _idDb.RefreshTokens.FirstOrDefaultAsync(x => x.TokenHash == hash, cancellationToken);
-            if (stored is not null && stored.RevokedOn is null)
+            if (stored is not null)
             {
-                stored.RevokedOn = DateTimeOffset.UtcNow;
-                await _idDb.SaveChangesAsync(cancellationToken);
+                // Scoped to the family, even when the presented token was already rotated: a
+                // refresh that finished just before the logout left a successor that must die too.
+                // Legacy tokens share Guid.Empty, which is "no family": only the presented one.
+                await _idDb.RevokeActiveAsync(
+                    x => x.UserId == stored.UserId && x.FamilyId == stored.FamilyId
+                         && (x.FamilyId != Guid.Empty || x.Id == stored.Id),
+                    cancellationToken);
             }
         }
 
