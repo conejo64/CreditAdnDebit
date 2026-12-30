@@ -47,3 +47,28 @@ The system SHALL reject a refresh with the generic `401 Unauthorized` while the 
 - THEN the response is the generic `401 Unauthorized`
 - AND no new token is issued
 - AND the presented token is not revoked
+
+### Requirement: Concurrent use of a refresh token MUST have one winner
+
+The system SHALL let at most one of several concurrent operations on the same refresh token succeed. After a revocation or logout completes, no token descending from the revoked one SHALL be active. Logout of a legacy session that predates token families is exempt: it revokes only the presented token.
+
+#### Scenario: Two refreshes present the same token at once
+
+- GIVEN an active refresh token
+- WHEN two refresh requests present it concurrently
+- THEN at most one receives a new session
+- AND the other receives the generic `401 Unauthorized`
+- AND the token family is revoked and the reuse is audited
+
+#### Scenario: A refresh races with a revocation
+
+- GIVEN an active refresh token
+- WHEN a refresh and a revocation of the user's sessions run concurrently
+- THEN no active token remains once both complete
+
+#### Scenario: Logout races with a refresh
+
+- GIVEN an active refresh token
+- WHEN a refresh and a logout present it concurrently
+- THEN no active token of that family remains once both complete
+- AND the user's sessions in other families are unaffected

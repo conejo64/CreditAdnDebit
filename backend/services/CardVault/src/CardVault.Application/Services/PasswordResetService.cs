@@ -108,9 +108,8 @@ public class PasswordResetService : IPasswordResetService
         record.UsedOn = DateTimeOffset.UtcNow;
 
         // Revoke all active refresh tokens — invalidates existing sessions (spec IAM-PR-3-S1)
-        await _idDb.RevokeActiveForUserAsync(record.UserId, ct);
-
-        await _idDb.SaveChangesAsync(ct);
+        // and saves them together with the used mark above.
+        await _idDb.RevokeActiveAsync(t => t.UserId == record.UserId, ct);
 
         return true;
     }

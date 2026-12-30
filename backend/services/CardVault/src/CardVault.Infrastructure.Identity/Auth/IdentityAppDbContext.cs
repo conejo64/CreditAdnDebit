@@ -20,6 +20,8 @@ public sealed class IdentityAppDbContext : IdentityDbContext<AppUser>
             b.HasKey(x => x.Id);
             b.Property(x => x.UserId).IsRequired();
             b.Property(x => x.TokenHash).IsRequired();
+            // Rotation and revocation both set RevokedOn; only one of two concurrent writers may win.
+            b.Property(x => x.RevokedOn).IsConcurrencyToken();
             b.HasIndex(x => new { x.UserId, x.TokenHash }).IsUnique();
             // G1-T4: family-wide revocation on refresh-token reuse queries by FamilyId.
             b.HasIndex(x => x.FamilyId);

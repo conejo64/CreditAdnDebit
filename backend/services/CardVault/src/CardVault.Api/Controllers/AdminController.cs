@@ -618,12 +618,9 @@ public class AdminController : ControllerBase
 
     private static object RoleTarget(string? roleName) => new { roleName };
 
-    private async Task RevokeSessionsAsync(string userId)
-    {
-        // Not tied to the request: once the account changed, the sessions must end.
-        await _idDb.RevokeActiveForUserAsync(userId, CancellationToken.None);
-        await _idDb.SaveChangesAsync(CancellationToken.None);
-    }
+    // Not tied to the request: once the account changed, the sessions must end.
+    private Task RevokeSessionsAsync(string userId) =>
+        _idDb.RevokeActiveAsync(t => t.UserId == userId, CancellationToken.None);
 
     private static object LockoutChange(DateTimeOffset? before, DateTimeOffset? after) =>
         new { lockoutEndBefore = before, lockoutEndAfter = after };
