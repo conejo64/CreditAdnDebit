@@ -125,6 +125,8 @@ public class AuthorizeTransactionCommandHandler : IRequestHandler<AuthorizeTrans
         await _audit.LogAsync(traceId, "OUT", iso, ct);
         await _publisher.PublishIsoAsync(traceId, new { type = "sw.iso.sent", traceId, mti = iso.Mti, connectorId, at = DateTimeOffset.UtcNow }, ct);
 
+        ct.ThrowIfCancellationRequested();
+
         IsoMessage resp;
         try
         {
