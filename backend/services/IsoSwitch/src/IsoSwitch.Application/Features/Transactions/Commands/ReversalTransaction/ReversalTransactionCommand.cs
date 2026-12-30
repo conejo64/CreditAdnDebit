@@ -4,6 +4,7 @@ namespace IsoSwitch.Application.Features.Transactions.Commands.ReversalTransacti
 
 public record ReversalTransactionCommand(
     string OriginalTraceId,
+    Guid IdempotencyKey,
     string? MerchantId = null,
     string? TerminalId = null,
     string? Currency = null,

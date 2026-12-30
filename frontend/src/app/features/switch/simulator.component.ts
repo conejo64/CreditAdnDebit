@@ -251,6 +251,8 @@ export class SimulatorComponent {
       }, 50);
    }
 
+   private readonly reversalKeys = new WeakMap<object, string>();
+
    sendReversal(original: any) {
       if (!original) return;
       this.isSending = true;
@@ -265,7 +267,9 @@ export class SimulatorComponent {
          emvTlv: original.emvTlv
       };
 
-      this.switchService.simulateReversal(reversalPayload).subscribe({
+      const key = this.reversalKeys.get(original) ?? crypto.randomUUID();
+      this.reversalKeys.set(original, key);
+      this.switchService.simulateReversal(reversalPayload, key).subscribe({
          next: (res: any) => {
             this.isSending = false;
             this.appendLog(`<<< RESP_MTI: 0430 (Reverso Exitoso)`, 'text-success-light');

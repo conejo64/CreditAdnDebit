@@ -7,6 +7,8 @@ public sealed class IsoMessageLogEntity
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
 
+    public Guid? ReversalId { get; set; }
+
     [MaxLength(64)]
     public string TraceId { get; set; } = default!;
 

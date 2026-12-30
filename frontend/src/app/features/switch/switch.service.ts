@@ -57,8 +57,10 @@ export class SwitchService {
         return this.http.post(`${environment.isoSwitchUrl}/iso/authorize`, payload);
     }
 
-    simulateReversal(payload: any): Observable<any> {
-        return this.http.post(`${environment.isoSwitchUrl}/iso/reversal`, payload);
+    simulateReversal(payload: any, key: string): Observable<any> {
+        return this.http.post(`${environment.isoSwitchUrl}/iso/reversal`, payload, {
+            headers: { 'Idempotency-Key': key }
+        });
     }
 
     simulateCapture(payload: any): Observable<any> {

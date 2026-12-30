@@ -151,6 +151,7 @@ builder.Services.AddDbContext<IsoSwitchDbContext>(opt =>
     opt.UseNpgsql(postgresConnectionString, b => b.MigrationsAssembly("IsoSwitch.Infrastructure.Persistence")));
 builder.Services.AddSingleton<ISwitchEventPublisher, SwitchEventPublisher>();
 builder.Services.AddScoped<IIsoAuditService, IsoAuditService>();
+builder.Services.AddScoped<IsoSwitch.Application.Ports.ILinkedReversalAudit, IsoAuditService>();
 builder.Services.AddScoped<BinaryIsoAuditService>();
 builder.Services.AddScoped<CatalogAuditPersistence>();
 builder.Services.AddScoped<CommercialIsoEndpointGuard>();
@@ -236,7 +237,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<IsoSwitchDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-    // Dev/test (or InMemory provider) uses EnsureCreated; prod applies migrations.
+    // Existing PostgreSQL databases need the migration chain even in Development.
     var isInMemory = db.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) ?? false;
     var retryCount = 0;
     while (retryCount < 5)
@@ -244,13 +245,13 @@ using (var scope = app.Services.CreateScope())
         try
         {
             logger.LogInformation("Attempting to apply migrations for IsoSwitch (Attempt {RetryCount}/5)...", retryCount + 1);
-            if (app.Environment.IsDevelopment() || isInMemory)
+            if (isInMemory || (app.Environment.IsDevelopment() && !db.Database.IsNpgsql()))
             {
                 await db.Database.EnsureCreatedAsync();
             }
             else
             {
-                // Gate 0 / T8: the chain is a single InitialBaseline. A database provisioned earlier
+                // The chain begins with InitialBaseline. A database provisioned earlier
                 // with EnsureCreated() has the schema but no __EFMigrationsHistory; adopt the baseline
                 // instead of re-creating every table (42P07). No-op on empty or already-migrated DBs.
                 // See docs/runbooks/isoswitch-migration-baseline.md.

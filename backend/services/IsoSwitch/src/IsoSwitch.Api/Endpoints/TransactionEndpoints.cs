@@ -54,10 +54,14 @@ public static class TransactionEndpoints
         });
         });
 
-        operations.MapPost("/reversal", async (ReversalRequest req, ISender sender, CancellationToken ct) =>
+        operations.MapPost("/reversal", async (HttpRequest http, ReversalRequest req, ISender sender, CancellationToken ct) =>
         {
+            if (!Guid.TryParseExact(http.GetIdempotencyKey(), "D", out var key) || key == Guid.Empty)
+                return Results.BadRequest(new { message = "Idempotency-Key must be a non-empty UUID." });
+
             var command = new IsoSwitch.Application.Features.Transactions.Commands.ReversalTransaction.ReversalTransactionCommand(
                 OriginalTraceId: req.OriginalTraceId,
+                IdempotencyKey: key,
                 MerchantId: req.MerchantId,
                 TerminalId: req.TerminalId,
                 Currency: req.Currency,
@@ -74,6 +78,10 @@ public static class TransactionEndpoints
                     status = result.Status,
                     decision = result.Decision
                 });
+            }
+            catch (IsoSwitch.Application.Ports.ReversalEvidenceConflictException)
+            {
+                return Results.Conflict(new { message = "Conflicting reversal audit evidence." });
             }
             catch (InvalidOperationException ex)
             {

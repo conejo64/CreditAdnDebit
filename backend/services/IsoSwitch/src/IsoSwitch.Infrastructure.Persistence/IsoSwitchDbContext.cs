@@ -80,7 +80,10 @@ modelBuilder.Entity<TransactionEntity>(b =>
         {
             b.ToTable("iso_message_logs");
             b.HasKey(x => x.Id);
-            b.HasIndex(x => new { x.TraceId, x.Direction }).IsUnique();
+            b.HasIndex(x => new { x.TraceId, x.Direction }).IsUnique()
+                .HasDatabaseName("UX_iso_logs_original").HasFilter("\"ReversalId\" IS NULL");
+            b.HasIndex(x => new { x.TraceId, x.Direction, x.ReversalId }).IsUnique()
+                .HasDatabaseName("UX_iso_logs_reversal").HasFilter("\"ReversalId\" IS NOT NULL");
             b.HasIndex(x => x.Mti);
             b.HasIndex(x => x.CreatedOn);
         });
