@@ -34,14 +34,14 @@ public sealed class CleanDatabaseMigrateTest
         await using var db = new IsoSwitchDbContext(options);
 
         var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
-        pending.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId);
+        pending.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId);
 
         await db.Database.MigrateAsync();
 
         var historyRows = await db.Database
             .SqlQueryRaw<string>("SELECT \"MigrationId\" AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .ToListAsync();
-        historyRows.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId);
+        historyRows.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId);
 
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty(
             "every migration in the assembly was applied");

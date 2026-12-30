@@ -13,6 +13,7 @@ public sealed class IsoSwitchDbContext : DbContext
 
     public DbSet<RoutingRuleCacheEntity> RoutingRulesCache => Set<RoutingRuleCacheEntity>();
     public DbSet<IsoSwitch.Infrastructure.Persistence.Routing.RoutingRuleV2Entity> RoutingRulesV2 => Set<IsoSwitch.Infrastructure.Persistence.Routing.RoutingRuleV2Entity>();
+    public DbSet<ReversalAttempt> ReversalAttempts => Set<ReversalAttempt>();
     public DbSet<TransactionEntity> Transactions => Set<TransactionEntity>();
 
     public DbSet<CountryCacheEntity> CountriesCache => Set<CountryCacheEntity>();
@@ -75,6 +76,12 @@ modelBuilder.Entity<TransactionEntity>(b =>
             b.Property(x => x.InDoubt);
             b.Property(x => x.ReversalStatus);
             b.HasIndex(x => x.TraceId).IsUnique();
+        });
+        modelBuilder.Entity<ReversalAttempt>(b =>
+        {
+            b.ToTable("ReversalAttempts");
+            b.HasKey(x => new { x.TraceId, x.ReversalId });
+            b.HasIndex(x => x.TraceId).IsUnique().HasFilter("\"Outcome\" <> 'DECLINED'");
         });
         modelBuilder.Entity<IsoMessageLogEntity>(b =>
         {

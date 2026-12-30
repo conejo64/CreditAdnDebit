@@ -144,14 +144,14 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
 
         var command = new ReversalTransactionCommand(traceId, IdempotencyKey: Guid.NewGuid());
 
-        // Act
-        var act = () => _sut.Handle(command, CancellationToken.None);
-
-        // Assert
-        await act.Should().ThrowAsync<Exception>();
+        var result = await _sut.Handle(command, CancellationToken.None);
+        result.Status.Should().Be(TransactionStatuses.InDoubt);
+        (await _sut.Handle(command, CancellationToken.None)).Should().Be(result);
+        await _connector.Received(1).ReversalAsync(Arg.Any<IsoMessage>(), Arg.Any<CancellationToken>());
 
         var dbTx = await _db.Transactions.FirstAsync(t => t.TraceId == traceId);
-        dbTx.Status.Should().Be(TransactionStatuses.InDoubt);
+        dbTx.Status.Should().Be(TransactionStatuses.Confirmed);
         dbTx.InDoubt.Should().BeTrue();
+        dbTx.ReversalScheduledOn.Should().BeNull();
     }
 }

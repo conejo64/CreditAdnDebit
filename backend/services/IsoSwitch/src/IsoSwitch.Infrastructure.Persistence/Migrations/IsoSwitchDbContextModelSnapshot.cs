@@ -22,6 +22,19 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Transactions.ReversalAttempt", b =>
+                {
+                    b.Property<string>("TraceId").HasColumnType("text");
+                    b.Property<Guid>("ReversalId").HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("CreatedOn").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Outcome").IsRequired().HasColumnType("text");
+                    b.Property<string>("ResponseCode").IsRequired().HasColumnType("text");
+                    b.Property<string>("Rrn").IsRequired().HasColumnType("text");
+                    b.HasKey("TraceId", "ReversalId");
+                    b.HasIndex("TraceId").IsUnique().HasFilter("\"Outcome\" <> 'DECLINED'");
+                    b.ToTable("ReversalAttempts", (string)null);
+                });
+
             modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Audit.AuditEventEntity", b =>
                 {
                     b.Property<Guid>("Id")

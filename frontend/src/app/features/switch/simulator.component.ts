@@ -256,7 +256,7 @@ export class SimulatorComponent {
    sendReversal(original: any) {
       if (!original) return;
       this.isSending = true;
-      this.appendLog(`!!! Iniciando REVERSO (0420) para TraceId: ${original.traceId}`, 'text-danger-light');
+      this.appendLog(`!!! Iniciando REVERSO (0400) para TraceId: ${original.traceId}`, 'text-danger-light');
       
       const reversalPayload = {
          originalTraceId: original.traceId,
@@ -272,7 +272,13 @@ export class SimulatorComponent {
       this.switchService.simulateReversal(reversalPayload, key).subscribe({
          next: (res: any) => {
             this.isSending = false;
-            this.appendLog(`<<< RESP_MTI: 0430 (Reverso Exitoso)`, 'text-success-light');
+            if (res.status === 'REVERSED') {
+               this.appendLog('<<< Reverso confirmado', 'text-success-light');
+            } else if (res.status === 'DECLINED') {
+               this.appendLog('<<< Reverso rechazado', 'text-danger-light');
+            } else {
+               this.appendLog('<<< Reverso sin confirmar. Requiere conciliación.', 'text-warning');
+            }
             this.appendLog(`<<< RC: ${res.reversalResponseCode} | Status: ${res.status}`, 'text-main');
          },
          error: (err: any) => {
