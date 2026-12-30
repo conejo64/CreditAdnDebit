@@ -43,6 +43,14 @@ describe('LoginComponent — credentials and failure messaging', () => {
     expect(passwordInput.value).toBe('');
   });
 
+  it('shows the card platform context without advertising public registration', () => {
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('.platform-intro')?.textContent).toContain('Gestión de tarjetas');
+    expect(host.querySelector('.login-header')?.textContent).toContain('Bienvenido a Zitron');
+    expect(host.querySelector('a[href="#"]')).toBeNull();
+    expect(host.querySelector('a[href="/auth/forgot-password"]')).not.toBeNull();
+  });
+
   it('does not reference the development credentials anywhere in the template', () => {
     const html: string = fixture.nativeElement.innerHTML;
     expect(html).not.toContain('Admin1234!');

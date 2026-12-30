@@ -4,7 +4,7 @@ param (
 
 Write-Host "Iniciando CardSwitchPlatform Environment..." -ForegroundColor Cyan
 
-$baseDir = "d:\Jonathan\desarrollo\ZitronSystem"
+$baseDir = $PSScriptRoot
 
 # Function to start a dotnet project in a new window with a specific title
 function Start-Microservice {
@@ -13,7 +13,7 @@ function Start-Microservice {
         [string]$ProjectPath
     )
     Write-Host "Levantando Microservicio: $Name" -ForegroundColor Yellow
-    $args = "-NoExit -Command `"& { `$host.ui.RawUI.WindowTitle = '$Name'; cd '$ProjectPath'; dotnet run }`""
+    $args = "-NoExit -Command `"& { `$host.ui.RawUI.WindowTitle = '$Name'; cd '$ProjectPath'; dotnet run --no-build }`""
     Start-Process powershell -ArgumentList $args
 }
 
@@ -83,7 +83,7 @@ Start-Process powershell -ArgumentList $frontendArgs
 
 Write-Host "==========================================" -ForegroundColor Green
 Write-Host "Ambiente levantado en ventanas separadas." -ForegroundColor Green
-Write-Host "Frontend:     http://localhost:4200" -ForegroundColor Green
+Write-Host "Frontend:     http://localhost:4205" -ForegroundColor Green
 Write-Host "CardVault API: http://localhost:5101" -ForegroundColor Green
 Write-Host "IsoSwitch API: http://localhost:5201" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green

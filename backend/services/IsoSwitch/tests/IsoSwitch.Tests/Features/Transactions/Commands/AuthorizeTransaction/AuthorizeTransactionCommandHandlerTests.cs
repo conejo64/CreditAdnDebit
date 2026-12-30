@@ -50,6 +50,30 @@ public class AuthorizeTransactionCommandHandlerTests : IDisposable
     public void Dispose() => _db.Dispose();
 
     [Fact]
+    public async Task Handle_CancelledWhilePublishing_DoesNotDispatchConnector()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _publisher.PublishIsoAsync(Arg.Any<string>(), Arg.Any<object>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                cancellation.Cancel();
+                return Task.CompletedTask;
+            });
+        var response = new IsoMessage { Mti = "0110" };
+        response.Set(39, "00");
+        _connector.AuthorizeAsync(Arg.Any<IsoMessage>(), Arg.Any<CancellationToken>()).Returns(response);
+
+        var action = () => _sut.Handle(CreateCommand("tr-cancel-before-dispatch"), cancellation.Token);
+
+        await action.Should().ThrowAsync<OperationCanceledException>();
+        await _connector.DidNotReceive().AuthorizeAsync(Arg.Any<IsoMessage>(), Arg.Any<CancellationToken>());
+        var transaction = await _db.Transactions.AsNoTracking()
+            .SingleAsync(t => t.TraceId == "tr-cancel-before-dispatch");
+        transaction.Status.Should().Be(TransactionStatuses.Pending);
+        transaction.Decision.Should().Be("UNKNOWN");
+    }
+
+    [Fact]
     public async Task Handle_ValidRequest_ShouldApproveAndSave()
     {
         // Arrange

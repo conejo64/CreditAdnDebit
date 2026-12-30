@@ -13,6 +13,24 @@ import { AuthService } from '../../core/auth.service';
       <div class="glass-orb orb-1"></div>
       <div class="glass-orb orb-2"></div>
 
+      <aside class="platform-intro" aria-label="Zitron plataforma de tarjetas">
+        <div class="brand-mark">
+          <span class="brand-icon material-symbols-rounded" aria-hidden="true">credit_card</span>
+          <span>Zitron<span class="brand-accent">.</span></span>
+        </div>
+        <div class="intro-copy">
+          <span class="eyebrow">PLATAFORMA DE TARJETAS</span>
+          <h2>Tu operación de tarjetas, <span>en un solo lugar.</span></h2>
+          <p>Gestiona tu operación y consulta la información que necesitas para dar seguimiento a cada transacción.</p>
+        </div>
+        <div class="capability-list" aria-label="Áreas de la plataforma">
+          <div class="capability"><span class="capability-icon material-symbols-rounded" aria-hidden="true">credit_card</span><div><strong>Gestión de tarjetas</strong><small>Información de clientes, cuentas y tarjetas.</small></div></div>
+          <div class="capability"><span class="capability-icon material-symbols-rounded" aria-hidden="true">swap_horiz</span><div><strong>Seguimiento transaccional</strong><small>Consulta y seguimiento de operaciones.</small></div></div>
+          <div class="capability"><span class="capability-icon material-symbols-rounded" aria-hidden="true">fact_check</span><div><strong>Trazabilidad operativa</strong><small>Información para la gestión y auditoría.</small></div></div>
+        </div>
+        <p class="intro-footer">ZITRON · PLATAFORMA TRANSACCIONAL</p>
+      </aside>
+
       <div class="login-container">
         <div class="card login-card glass-panel">
           <div class="login-header">
@@ -20,7 +38,7 @@ import { AuthService } from '../../core/auth.service';
               <span class="material-symbols-rounded">account_balance</span>
             </div>
             <h1>Bienvenido a Zitron</h1>
-            <p class="subtitle">La nueva generación bancaria</p>
+            <p class="subtitle">Ingresa a tu cuenta para continuar</p>
           </div>
 
           <form *ngIf="!authService.mfaPending(); else mfaStep" [formGroup]="loginForm" (ngSubmit)="onSubmit()">
@@ -144,7 +162,7 @@ import { AuthService } from '../../core/auth.service';
           </ng-template>
 
           <div class="login-footer">
-            <span class="text-muted">¿No tienes cuenta?</span> <a class="link-styled" href="#">Regístrate aquí</a>
+            <span class="text-muted">Acceso para usuarios autorizados.</span>
           </div>
         </div>
       </div>
@@ -497,6 +515,62 @@ import { AuthService } from '../../core/auth.service';
     @keyframes rotation {
       0% { transform: rotate(0deg); }
       100% { transform: rotate(360deg); }
+    }
+
+    /* Reference-inspired layout; authentication behavior remains unchanged. */
+    .login-wrapper {
+      box-sizing: border-box;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: clamp(2rem, 6vw, 7rem);
+      padding: clamp(2rem, 4vw, 4.5rem) clamp(1.5rem, 6vw, 7rem);
+      background: linear-gradient(125deg, #0d1a30 0%, #1a3456 55%, #101d32 100%);
+      color: #f8fafc;
+    }
+    .glass-orb { filter: none; background: transparent; border: 1px solid rgba(160, 185, 220, .1); animation: none; }
+    .orb-1 { width: 520px; height: 520px; top: -210px; left: -120px; right: auto; }
+    .orb-2 { width: 420px; height: 420px; bottom: -220px; left: 18%; }
+    .platform-intro { position: relative; z-index: 1; display: flex; flex-direction: column; align-self: stretch; max-width: 580px; }
+    .brand-mark { display: flex; align-items: center; gap: .8rem; font-size: 1.4rem; font-weight: 750; letter-spacing: -.04em; }
+    .brand-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: #357bf3; font-size: 24px; }
+    .brand-accent { color: #8ba9ff; }
+    .intro-copy { margin: auto 0 2.5rem; padding-top: 4rem; }
+    .eyebrow { color: #98b5df; font-size: .7rem; font-weight: 700; letter-spacing: .16em; }
+    .intro-copy h2 { margin: 1.2rem 0; max-width: 520px; color: #fff; font-size: clamp(2.4rem, 4vw, 4.2rem); line-height: 1.08; letter-spacing: -.04em; }
+    .intro-copy h2 span { color: #8caaff; }
+    .intro-copy p { max-width: 440px; color: #b1c2d9; font-size: 1.05rem; line-height: 1.65; }
+    .capability-list { display: grid; gap: .75rem; }
+    .capability { display: flex; align-items: center; gap: .9rem; padding: .9rem 1rem; border: 1px solid rgba(185, 205, 235, .16); border-radius: 12px; background: rgba(255, 255, 255, .055); }
+    .capability-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px; color: #dbeafe; background: rgba(83, 139, 255, .23); }
+    .capability strong, .capability small { display: block; }
+    .capability strong { font-size: .9rem; color: #f8fafc; }
+    .capability small { margin-top: .2rem; color: #acbed5; font-size: .8rem; line-height: 1.4; }
+    .intro-footer { margin: 2rem 0 0; color: #8da4c3; font-size: .68rem; letter-spacing: .12em; }
+    .login-container { justify-self: center; max-width: 560px; padding: 0; }
+    .glass-panel { background: #fff; border: 1px solid rgba(255, 255, 255, .8); border-radius: 18px; padding: clamp(1.75rem, 3vw, 3rem); box-shadow: 0 28px 70px rgba(4, 12, 27, .24); }
+    .login-header { text-align: left; }
+    .login-header .logo { display: none; }
+    .login-header h1 { font-size: 1.8rem; color: #101d32; }
+    .login-header .subtitle { font-size: .95rem; line-height: 1.5; }
+    .form-control { min-height: 56px; background: #fff; border-color: #cbd5e1; border-radius: 8px; }
+    .form-control:focus { border-color: #2875de; box-shadow: 0 0 0 4px rgba(40, 117, 222, .13); }
+    .btn-primary { min-height: 54px; background: #216dce; box-shadow: none; border-radius: 8px; }
+    .btn-primary:disabled { background: #cbd5e1; }
+    .forgot-password, .link-button { color: #1d64c9; }
+    .login-footer { padding-top: 1.4rem; border-top: 1px solid #edf1f6; color: var(--text-muted); }
+    @media (max-width: 800px) {
+      .login-wrapper { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: 1.5rem; }
+      .platform-intro { max-width: none; }
+      .intro-copy { margin: 2rem 0 0; padding-top: 0; }
+      .intro-copy h2 { font-size: clamp(2rem, 8vw, 3rem); }
+      .intro-copy p { font-size: .95rem; }
+      .capability-list, .intro-footer { display: none; }
+      .login-container { max-width: 560px; }
+    }
+    @media (max-width: 420px) {
+      .login-wrapper { padding: 1rem; }
+      .glass-panel { padding: 1.5rem; }
+      .options-group { flex-wrap: wrap; gap: .75rem; }
     }
   `]
 })
