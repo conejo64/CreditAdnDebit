@@ -72,10 +72,16 @@ public sealed class VaultCrypto : IContactDataEncryptor
 
     public string ActiveKeyId => _opt.ActiveKeyId;
 
-    public void SetActiveKeyId(string keyId)
+    /// <summary>Throws when the key id is not configured, without changing anything.</summary>
+    public void EnsureKnownKey(string keyId)
     {
         if (string.IsNullOrWhiteSpace(keyId)) throw new InvalidOperationException("keyId required");
-        if (!_keys.ContainsKey(keyId)) throw new InvalidOperationException($"Unknown KeyId: {keyId}");
+        if (!_keys.ContainsKey(keyId)) throw new UnknownVaultKeyException(keyId);
+    }
+
+    public void SetActiveKeyId(string keyId)
+    {
+        EnsureKnownKey(keyId);
         _opt.ActiveKeyId = keyId;
     }
 }
