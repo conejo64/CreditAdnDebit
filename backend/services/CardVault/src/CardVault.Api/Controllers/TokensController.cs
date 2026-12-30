@@ -121,9 +121,9 @@ public class AuditController : ControllerBase
     }
 
     [HttpGet("latest")]
-    public async Task<IResult> GetLatest([FromQuery] int take, CancellationToken ct)
+    public async Task<IResult> GetLatest([FromQuery] int take, [FromQuery] string? eventTypePrefix, CancellationToken ct)
     {
-        return await _mediator.Send(new GetAuditLatestQuery(take), ct);
+        return await _mediator.Send(new GetAuditLatestQuery(take, eventTypePrefix), ct);
     }
 }
 

@@ -83,6 +83,18 @@ public sealed class AuditServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LatestAsync_WithPrefix_AppliesTheLimitAfterFiltering()
+    {
+        await _sut.WriteAsync("vault.detokenize", new { }, null, null, CancellationToken.None);
+        for (int i = 0; i < 3; i++)
+            await _sut.WriteAsync("analytics.dashboard.viewed", new { }, null, null, CancellationToken.None);
+
+        var events = await _sut.LatestAsync(2, "vault.", CancellationToken.None);
+
+        events.Should().ContainSingle().Which.EventType.Should().Be("vault.detokenize");
+    }
+
+    [Fact]
     public async Task WriteAsync_NullCorrelationAndTrace_ShouldNotThrow()
     {
         // Act

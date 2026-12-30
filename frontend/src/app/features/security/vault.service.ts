@@ -19,6 +19,14 @@ export interface VaultStats {
     hsmStatus: 'online' | 'standby' | 'offline';
 }
 
+/** Row of CardVault's audit log, as returned by `GET /api/audit/latest`. */
+export interface AuditEvent {
+    id: string;
+    eventType: string;
+    occurredOn: string;
+    payloadJson: string;
+}
+
 @Injectable({
     providedIn: 'root'
 })
@@ -38,7 +46,9 @@ export class VaultService {
         return this.http.post(`${this.baseUrl}/reencrypt?take=${take}`, {});
     }
 
-    getAuditLogs(limit: number = 20): Observable<any[]> {
-        return this.http.get<any[]>(`${environment.apiUrl}/audit/latest?take=${limit}`);
+    getVaultAudit(limit: number = 20): Observable<AuditEvent[]> {
+        return this.http.get<AuditEvent[]>(`${environment.apiUrl}/audit/latest`, {
+            params: { take: limit, eventTypePrefix: 'vault.' }
+        });
     }
 }

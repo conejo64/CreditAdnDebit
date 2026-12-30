@@ -2,6 +2,7 @@ using BuildingBlocks.Kafka;
 using BuildingBlocks.Outbox;
 using CardVault.Api.Pci;
 using CardVault.Application.Ports;
+using CardVault.Application.Services;
 using CardVault.Infrastructure.Persistence;
 using CardVault.Infrastructure.Persistence.Outbox;
 using CardVault.Infrastructure.Persistence.Vault;
@@ -65,6 +66,7 @@ public sealed class TokenVaultService : IPanVault
             };
 
             _db.TokenVault.Add(e);
+            AuditAccess("vault.tokenize", new { token, maskedPan = masked, bin, keyId = e.KeyId, actor }, traceId);
             await _db.SaveChangesAsync(ct);
 
             await _bus.PublishAsync("sw.cardvault.audit", token, JsonSerializer.Serialize(new
@@ -110,7 +112,9 @@ public sealed class TokenVaultService : IPanVault
 
             var payload = _crypto.DecryptFromParts<SensitiveCardPayload>(e.KeyId, e.NonceB64, e.CiphertextB64, e.TagB64);
 
+            // Saved before the PAN leaves this method: if the audit row cannot be stored, the read fails.
             e.LastAccessedOn = DateTimeOffset.UtcNow;
+            AuditAccess("vault.detokenize", new { token, maskedPan = e.MaskedPan, keyId = e.KeyId, actor }, traceId);
             await _db.SaveChangesAsync(ct);
 
             await _bus.PublishAsync("sw.cardvault.audit", token, JsonSerializer.Serialize(new
@@ -183,7 +187,9 @@ public sealed class TokenVaultService : IPanVault
             })
         });
 
-        // Single SaveChangesAsync: commits the key change and the outbox row atomically.
+        AuditAccess("vault.key.rotated", new { keyId = newActiveKeyId, actor }, traceId);
+
+        // Single SaveChangesAsync: commits the key change, the audit event and the outbox row atomically.
         await _db.SaveChangesAsync(ct);
 
         _crypto.SetActiveKeyId(newActiveKeyId);
@@ -239,6 +245,7 @@ public sealed class TokenVaultService : IPanVault
                     completedAt     = DateTimeOffset.UtcNow
                 })
             });
+            AuditAccess("vault.reencrypt.batch", new { recordsAffected = updated, keyId = active, actor }, traceId);
             await _db.SaveChangesAsync(ct);
         }
 
@@ -246,6 +253,13 @@ public sealed class TokenVaultService : IPanVault
 
         return new ReEncryptBatchResponse(active, updated, DateTimeOffset.UtcNow);
     }
+
+    /// <summary>
+    /// Stages a <c>vault.*</c> event in CardVault's own audit log. The caller's SaveChangesAsync commits it
+    /// with the operation. Payloads never carry the PAN, the expiry date or key material.
+    /// </summary>
+    private void AuditAccess(string eventType, object payload, string? traceId) =>
+        _db.AuditEvents.Add(AuditService.CreateEvent(eventType, payload, correlationId: null, traceId));
 
 // IPanVault port implementation — maps internal records to Application port types
     async Task<TokenizeResult> IPanVault.TokenizeAsync(string pan, string? expiryYyMm, string actor, string? traceId, CancellationToken ct)
