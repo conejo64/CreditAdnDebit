@@ -93,7 +93,7 @@
 | `VaultService.getActiveKey()` | `GET api/vault/active-key` | 🔴 | Respuesta extendida con `availableKeyIds`; componente ahora rota a la siguiente llave disponible |
 | `VaultService.rotateKey(keyId)` | `POST api/vault/rotate-active-key?keyId=` | 🔴 | Faltaba `keyId`; corregido en servicio y componente |
 | `VaultService.reEncrypt(take)` | `POST api/vault/reencrypt?take=` | ✅ | |
-| `VaultService.getAuditLogs(limit)` | `GET api/audit/latest?take=` | ✅ | |
+| `VaultService.getVaultAudit(limit)` | `GET api/audit/latest?take=&eventTypePrefix=vault.` | ✅ | |
 
 ---
 

@@ -1,9 +1,34 @@
 import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { VaultService } from './vault.service';
+import { AuditEvent, VaultService } from './vault.service';
 import { catchError, of, forkJoin, timer } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
 import { NotificationService } from '../../core/notification.service';
+
+interface VaultAccess {
+  occurredOn: string;
+  actor: string;
+  action: string;
+  resource: string;
+}
+
+function toVaultAccess(event: AuditEvent): VaultAccess {
+  let payload: any = {};
+  try {
+    payload = JSON.parse(event.payloadJson) ?? {};
+  } catch {
+    // An unreadable payload must not hide the event itself.
+  }
+  const resource = payload.recordsAffected !== undefined
+    ? `${payload.recordsAffected} registros → ${payload.keyId}`
+    : payload.maskedPan ?? payload.keyId;
+  return {
+    occurredOn: event.occurredOn,
+    actor: payload.actor ?? '—',
+    action: event.eventType,
+    resource: resource ?? '—'
+  };
+}
 
 @Component({
   selector: 'app-vault',
@@ -73,7 +98,7 @@ import { NotificationService } from '../../core/notification.service';
             <div class="card p-0">
                <div class="card-header border-bottom p-3 d-flex justify-content-between align-items-center">
                   <h3 class="m-0 text-main">Audit Logs (Token Access)</h3>
-                  <span class="badge badge-outline">Filtered: detokenize / secret</span>
+                  <span class="badge badge-outline">Filtro: vault.*</span>
                </div>
                <div class="table-responsive" style="max-height: 500px">
                   <table class="table mb-0">
@@ -83,30 +108,24 @@ import { NotificationService } from '../../core/notification.service';
                            <th>Actor / Identity</th>
                            <th>Action</th>
                            <th>Resource</th>
-                           <th class="text-right">Result</th>
                         </tr>
                      </thead>
                      <tbody>
                         <tr *ngFor="let audit of auditLogs">
-                           <td class="text-muted">{{ audit.occurredOn | date:'HH:mm:ss' }}</td>
+                           <td class="text-muted">{{ audit.occurredOn | date:'dd/MM/yyyy HH:mm:ss' }}</td>
                            <td>
                               <div class="d-flex align-items-center gap-2">
                                  <span class="avatar-sm"></span>
                                  <span>{{ audit.actor }}</span>
                               </div>
                            </td>
-                           <td class="font-weight-500">{{ audit.eventName }}</td>
-                           <td><code class="text-xs">{{ audit.metadata }}</code></td>
-                           <td class="text-right">
-                              <span class="badge" [ngClass]="audit.eventName.includes('error') ? 'badge-danger' : 'badge-success'">
-                                 SUCCESS
-                              </span>
-                           </td>
+                           <td class="font-weight-500">{{ audit.action }}</td>
+                           <td><code class="text-xs">{{ audit.resource }}</code></td>
                         </tr>
                         <tr *ngIf="auditLogs.length === 0">
-                           <td colspan="5" class="text-center py-5 text-muted">
+                           <td colspan="4" class="text-center py-5 text-muted">
                               <span class="material-symbols-rounded mb-2" style="font-size: 32px; opacity:0.3">vpn_key</span>
-                              <p>No se encontraron accesos a la bóveda en las últimas horas.</p>
+                              <p>{{ auditFailed ? 'No se pudo cargar la auditoría de la bóveda.' : 'No hay accesos a la bóveda registrados.' }}</p>
                            </td>
                         </tr>
                      </tbody>
@@ -189,7 +208,8 @@ export class VaultComponent {
 
   activeKeyId: string = '';
   availableKeyIds: string[] = [];
-  auditLogs: any[] = [];
+  auditLogs: VaultAccess[] = [];
+  auditFailed = false;
   isRotating = false;
 
   constructor() {
@@ -197,25 +217,24 @@ export class VaultComponent {
   }
 
   loadData() {
+    let auditFailed = false;
     forkJoin({
       active: this.vaultService.getActiveKey().pipe(catchError(err => {
         console.error('Error loading active key:', err?.status, err?.message);
         this.notifications.warning('No se pudo cargar la llave activa de la bóveda');
         return of({ activeKeyId: 'N/A' });
       })),
-      audit: this.vaultService.getAuditLogs().pipe(catchError(err => {
+      audit: this.vaultService.getVaultAudit().pipe(catchError(err => {
         console.error('Error loading audit logs:', err?.status, err?.message);
         this.notifications.warning('No se pudo cargar los logs de auditoría');
+        auditFailed = true;
         return of([]);
       }))
     }).subscribe((res: any) => {
       this.activeKeyId = res.active?.activeKeyId || 'N/A';
       this.availableKeyIds = res.active?.availableKeyIds || [];
-      this.auditLogs = res.audit.filter((x: any) => 
-        x.eventName.toLowerCase().includes('token') || 
-        x.eventName.toLowerCase().includes('security') ||
-        x.eventName.toLowerCase().includes('authorized')
-      );
+      this.auditFailed = auditFailed;
+      this.auditLogs = res.audit.map(toVaultAccess);
     });
   }
 

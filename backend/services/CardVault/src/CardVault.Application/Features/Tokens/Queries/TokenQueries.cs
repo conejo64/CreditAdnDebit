@@ -41,7 +41,7 @@ public class GetActiveKeyQueryHandler : IRequestHandler<GetActiveKeyQuery, IResu
     }
 }
 
-public record GetAuditLatestQuery(int Take) : IRequest<IResult>;
+public record GetAuditLatestQuery(int Take, string? EventTypePrefix = null) : IRequest<IResult>;
 public class GetAuditLatestQueryHandler : IRequestHandler<GetAuditLatestQuery, IResult>
 {
     private readonly AuditService _audit;
@@ -54,7 +54,7 @@ public class GetAuditLatestQueryHandler : IRequestHandler<GetAuditLatestQuery, I
     public async Task<IResult> Handle(GetAuditLatestQuery request, CancellationToken cancellationToken)
     {
         int take = request.Take <= 0 ? 50 : Math.Min(request.Take, 500);
-        var list = await _audit.LatestAsync(take, cancellationToken);
+        var list = await _audit.LatestAsync(take, request.EventTypePrefix, cancellationToken);
         return Results.Ok(list);
     }
 }
