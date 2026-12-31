@@ -67,6 +67,10 @@ IsoSwitch SHALL obtain CardVault's decision before answering an authorization on
 - WHEN an authorization arrives without `cardToken`, or a capture without `originalTraceId`
 - THEN it is rejected and no connector is called
 
+#### Scenario: Own card number under another BIN
+- WHEN a request declares another BIN but its PAN or track 2 starts with an own BIN
+- THEN it is rejected and no connector is called
+
 #### Scenario: Reversal advice for an issuer authorization
 - WHEN a reversal advice refers to an issuer authorization
 - THEN it is rejected and no connector is called

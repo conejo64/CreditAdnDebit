@@ -109,6 +109,55 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
         (await scenario.RowsAsync()).Should().Be((0, 0));
     }
 
+    [Theory(DisplayName = "The number of an own card under another BIN is rejected and no connector is called")]
+    [InlineData(Authorize, "pan", "4539570000000005")]
+    [InlineData(Authorize, "pan", " 4539-5700 00000005 ")]
+    [InlineData(Authorize, "track2", ";4539570000000005=29121010000?")]
+    [InlineData(Capture, "pan", "4539570000000005")]
+    [InlineData(Capture, "track2", "4539570000000005D29121010000")]
+    public async Task Own_number_under_another_bin(string path, string field, string value)
+    {
+        await using var scenario = await CreateAsync(fixture);
+        var host = scenario.Host();
+
+        var answer = await host.PostAsync(path, Request("t-pan", changes: [("bin", OtherBin), ("cardToken", null), (field, value)]), Guid.NewGuid().ToString());
+
+        answer.Http.Should().Be(400);
+        host.Connector.Received.Should().BeEmpty();
+        (await scenario.RowsAsync()).Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName = "The first six digits of an eight-digit own BIN are treated as own")]
+    public async Task Short_form_of_a_long_own_bin()
+    {
+        await using var scenario = await CreateAsync(fixture, withRule: false);
+        var host = scenario.Host(new() { ["IssuerAuthorization:OwnBins:0"] = "54000012" });
+
+        var answer = await host.PostAsync(Authorize, Request("t-short", changes: [("bin", OtherBin), ("cardToken", null)]), Guid.NewGuid().ToString());
+
+        answer.Http.Should().Be(400);
+        host.Connector.Received.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "The routing rule of the runbook can be created and then changed")]
+    public async Task Routing_rule_can_be_created()
+    {
+        await using var scenario = await CreateAsync(fixture, withRule: false);
+        var host = scenario.Host();
+        var rule = new Dictionary<string, object?> { ["binStart"] = OwnBin, ["binEnd"] = OwnBin, ["priority"] = 1, ["connectorId"] = "CARDVAULT", ["enabled"] = true };
+
+        var created = await host.PostAsync("/api/routing/rules/v2", rule, null);
+        created.Http.Should().Be(200);
+        (await host.PostAsync(Authorize, Request("t-rule"), Guid.NewGuid().ToString())).ShouldBe("CONFIRMED", "APPROVED", "00");
+
+        rule["id"] = created.Body.GetProperty("id").GetString();
+        rule["priority"] = 7;
+        (await host.PostAsync("/api/routing/rules/v2", rule, null)).Http.Should().Be(200);
+
+        await using var db = scenario.Db();
+        (await db.RoutingRulesV2.AsNoTracking().SingleAsync()).Priority.Should().Be(7);
+    }
+
     [Fact(DisplayName = "Commercial mode without a rule: an own card is rejected, not a server error")]
     public async Task Commercial_without_rule()
     {

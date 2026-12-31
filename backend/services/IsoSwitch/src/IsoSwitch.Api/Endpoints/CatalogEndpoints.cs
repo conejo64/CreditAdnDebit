@@ -82,7 +82,9 @@ public static class CatalogEndpoints
             item.TxType = string.IsNullOrWhiteSpace(item.TxType) ? null : item.TxType.Trim().ToUpperInvariant();
             item.ConnectorId = item.ConnectorId.Trim();
             item.UpdatedOn = DateTimeOffset.UtcNow;
-            db.RoutingRulesV2.Update(item);
+            // Update() alone would treat a new rule as an existing row and fail.
+            var exists = await db.RoutingRulesV2.AnyAsync(r => r.Id == item.Id, ct);
+            db.Entry(item).State = exists ? EntityState.Modified : EntityState.Added;
             await db.SaveChangesAsync(ct);
             return Results.Ok(item);
         }).WithOpenApi();

@@ -32,7 +32,7 @@ public sealed class IssuerTransactionService(
     /// <summary>Handles the authorization of an own card; null when it belongs to another route.</summary>
     public async Task<AuthorizeTransactionResult?> TryAuthorizeAsync(AuthorizeTransactionCommand request, CancellationToken ct)
     {
-        if (!ClaimsOwnCard(request.CardToken, request.Bin) && !await IsIssuerKeyAsync(request.IdempotencyKey, ct))
+        if (!ClaimsOwnCard(request.CardToken, request.Bin, request.Pan, request.Track2) && !await IsIssuerKeyAsync(request.IdempotencyKey, ct))
             return null;
         return await GuardAsync(() => AuthorizeAsync(request, ct));
     }
@@ -41,7 +41,7 @@ public sealed class IssuerTransactionService(
     public async Task<CaptureTransactionResult?> TryCaptureAsync(CaptureTransactionCommand request, CancellationToken ct)
     {
         // The original decides, whatever the current rules say.
-        if (!ClaimsOwnCard(request.CardToken, request.Bin) && !await IsIssuerKeyAsync(request.IdempotencyKey, ct) &&
+        if (!ClaimsOwnCard(request.CardToken, request.Bin, request.Pan, request.Track2) && !await IsIssuerKeyAsync(request.IdempotencyKey, ct) &&
             !IsIssuer((await FindOriginalAsync(request, ct))?.ConnectorId))
             return null;
         return await GuardAsync(() => CaptureAsync(request, ct));
@@ -234,7 +234,9 @@ public sealed class IssuerTransactionService(
         return (existing is null ? !used : existing.Fingerprint == fingerprint) ? existing : throw KeyConflict();
     }
 
-    private bool ClaimsOwnCard(string? cardToken, int bin) => !string.IsNullOrWhiteSpace(cardToken) || _options.IsOwnBin(bin);
+    // The declared BIN may contradict the card number: either one is enough.
+    private bool ClaimsOwnCard(string? cardToken, int bin, string? pan, string? track2) =>
+        !string.IsNullOrWhiteSpace(cardToken) || _options.IsOwnBin(bin) || _options.IsOwnNumber(pan) || _options.IsOwnNumber(track2);
 
     private async Task<bool> IsIssuerKeyAsync(string? key, CancellationToken ct) =>
         IssuerRequestRules.TryParseKey(key) is { } id && await store.FindAsync(id, ct) is not null;

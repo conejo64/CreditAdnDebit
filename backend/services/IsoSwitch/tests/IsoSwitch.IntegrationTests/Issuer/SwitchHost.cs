@@ -83,7 +83,7 @@ public sealed class SwitchHost(
     {
         using var client = CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
-        var token = new JwtSecurityToken("CardVault", "CardSwitch", [new Claim("perm", "switch:operate")],
+        var token = new JwtSecurityToken("CardVault", "CardSwitch", [new Claim("perm", "switch:operate"), new Claim("perm", "routing:manage")],
             expires: DateTime.UtcNow.AddMinutes(10),
             signingCredentials: new SigningCredentials(
                 new ECDsaSecurityKey(EcdsaKeyMaterial.ImportPrivateKey(Keys.PrivateKeyPem)), SecurityAlgorithms.EcdsaSha256));

@@ -32,7 +32,7 @@ The caller is waiting for a decision. HTTP gives a deadline and a direct answer;
 
 Mismatches are rejected before calling anyone: `cardToken` on another route, a capture whose BIN resolves to `CARDVAULT` without an issuer original, or a capture whose BIN differs from its original's. 
 
-A missing rule must not let the simulator approve or capture an own card, even when the caller omits the token or the original. `IssuerAuthorization:OwnBins` lists the issued BINs independently of the rules: an authorization or capture for one of them that does not take the issuer route is rejected. The list applies while the feature is off, and is mandatory to turn it on.
+A missing rule must not let the simulator approve or capture an own card, even when the caller omits the token or the original. `IssuerAuthorization:OwnBins` lists the issued BINs independently of the rules: an authorization or capture for one of them that does not take the issuer route is rejected. The declared BIN may be wrong, so the start of the PAN and of track 2 is compared too, and a declared BIN shorter than a listed one counts as own. The list applies while the feature is off, and is mandatory to turn it on.
 
 ### D3. Card identified by vault token
 

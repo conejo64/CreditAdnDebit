@@ -204,7 +204,7 @@ public sealed class IssuerCaptureTests(IssuerApi api) : IssuerTestBase(api)
         await AssertConsistentAsync(card.AccountId);
     }
 
-    [Fact(DisplayName = "A failed statement or notification does not undo the capture")]
+    [Fact(DisplayName = "A failed notification does not undo the capture")]
     public async Task Follow_ups_cannot_undo_the_capture()
     {
         var (card, id) = await AuthorizedAsync(100m);
