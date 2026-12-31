@@ -32,13 +32,13 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 5. IsoSwitch: authorize
 
-- [ ] 5.1 Migration: `IssuerOperations`
-- [ ] 5.2 `IIssuerAuthorizationClient`, options and startup validation; off by default
-- [ ] 5.3 Issuer route before the registry; input rules including `mcc` and `countryCode`; token never stored or logged
-- [ ] 5.4 Fail closed: `originalTraceId` field and `OwnBins`; every capture, reversal and reversal advice of an own card is rejected until slice 6
-- [ ] 5.5 Key normalization, fingerprint and conflicts
-- [ ] 5.6 Armed void, conditional state changes, timeout, late approval, uncertain save, and bounded publication
-- [ ] 5.7 `IssuerOperationWorker`: restart, two instances, backoff, alert, and running while the feature is off
+- [x] 5.1 Migration: `IssuerOperations`
+- [x] 5.2 `IIssuerAuthorizationClient`, options and startup validation; off by default
+- [x] 5.3 Issuer route before the registry; input rules including `mcc` and `countryCode`; token never stored or logged
+- [x] 5.4 Fail closed: `originalTraceId` field and `OwnBins`; every capture, reversal and reversal advice of an own card is rejected until slice 6
+- [x] 5.5 Key normalization, fingerprint and conflicts
+- [x] 5.6 Armed void, conditional state changes, timeout, late approval, uncertain save, and bounded publication
+- [x] 5.7 `IssuerOperationWorker`: restart, two instances, backoff, alert, and running while the feature is off
 
 ## 6. IsoSwitch: capture and reversal
 

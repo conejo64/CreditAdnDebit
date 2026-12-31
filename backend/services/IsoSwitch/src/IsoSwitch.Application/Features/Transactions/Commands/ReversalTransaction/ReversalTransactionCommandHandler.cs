@@ -1,4 +1,5 @@
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
 using IsoSwitch.Infrastructure.SwitchIso8583.Iso;
@@ -42,6 +43,9 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
         {
             throw new InvalidOperationException("Original transaction not found");
         }
+
+        if (IssuerTransactionService.IsIssuer(tx.ConnectorId))
+            throw IssuerRequestException.Invalid("Reversals of own cards are not available.");
 
         var traceId = tx.TraceId;
         var previous = await FindAttempt(traceId, request.IdempotencyKey, ct);

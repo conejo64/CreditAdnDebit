@@ -17,7 +17,8 @@ public static class TransactionEndpoints
     {
         var operations = app.MapGroup("/api/iso")
             .RequireAuthorization(IsoSwitchAuthorizationPolicies.OperateSwitch)
-            .AddEndpointFilter<CommercialIsoEndpointGuard>();
+            .AddEndpointFilter<CommercialIsoEndpointGuard>()
+            .AddEndpointFilter<IssuerRequestFilter>();
 
         operations.MapPost("/authorize", async (HttpRequest http, AuthorizeRequest req, ISender sender, CancellationToken ct) =>
         {
@@ -40,7 +41,10 @@ public static class TransactionEndpoints
                 Private60: req.Private60,
                 Private61: req.Private61,
                 Private62: req.Private62,
-                IdempotencyKey: http.GetIdempotencyKey()
+                IdempotencyKey: http.GetIdempotencyKey(),
+                CardToken: req.CardToken,
+                Mcc: req.Mcc,
+                CountryCode: req.CountryCode
             );
 
             var result = await sender.Send(command, ct);
@@ -110,7 +114,9 @@ public static class TransactionEndpoints
                 Private60: req.Private60,
                 Private61: req.Private61,
                 Private62: req.Private62,
-                IdempotencyKey: http.GetIdempotencyKey()
+                IdempotencyKey: http.GetIdempotencyKey(),
+                CardToken: req.CardToken,
+                OriginalTraceId: req.OriginalTraceId
             );
 
             var result = await sender.Send(command, ct);

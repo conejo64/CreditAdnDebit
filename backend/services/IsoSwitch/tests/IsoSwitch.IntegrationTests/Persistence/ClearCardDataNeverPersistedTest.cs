@@ -62,6 +62,7 @@ public sealed partial class ClearCardDataNeverPersistedTest
             new FixedHsm(),
             new NoopPublisher(),
             new IsoAuditService(db),
+            IssuerServices.Create(db, new FixedRouter()),
             NullLogger<AuthorizeTransactionCommandHandler>.Instance);
 
         var traceId = $"it-mask-{Guid.NewGuid():N}";

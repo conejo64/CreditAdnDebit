@@ -21,7 +21,9 @@ public record CaptureTransactionCommand(
     string? Private60 = null,
     string? Private61 = null,
     string? Private62 = null,
-    string? IdempotencyKey = null
+    string? IdempotencyKey = null,
+    string? CardToken = null,
+    string? OriginalTraceId = null
 ) : IRequest<CaptureTransactionResult>;
 
 public record CaptureTransactionResult(

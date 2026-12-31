@@ -1,4 +1,5 @@
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Domain;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
@@ -19,6 +20,7 @@ public class AuthorizeTransactionCommandHandler : IRequestHandler<AuthorizeTrans
     private readonly IHsmService _hsmSvc;
     private readonly ISwitchEventPublisher _publisher;
     private readonly IIsoAuditService _audit;
+    private readonly IssuerTransactionService _issuer;
     private readonly ILogger<AuthorizeTransactionCommandHandler> _logger;
 
     public AuthorizeTransactionCommandHandler(
@@ -28,6 +30,7 @@ public class AuthorizeTransactionCommandHandler : IRequestHandler<AuthorizeTrans
         IHsmService hsmSvc,
         ISwitchEventPublisher publisher,
         IIsoAuditService audit,
+        IssuerTransactionService issuer,
         ILogger<AuthorizeTransactionCommandHandler> logger)
     {
         _db = db;
@@ -36,11 +39,15 @@ public class AuthorizeTransactionCommandHandler : IRequestHandler<AuthorizeTrans
         _hsmSvc = hsmSvc;
         _publisher = publisher;
         _audit = audit;
+        _issuer = issuer;
         _logger = logger;
     }
 
     public async Task<AuthorizeTransactionResult> Handle(AuthorizeTransactionCommand request, CancellationToken ct)
     {
+        if (await _issuer.TryAuthorizeAsync(request, ct) is { } issuerResult)
+            return issuerResult;
+
         if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
         {
             var existing = await _db.Transactions
@@ -63,6 +70,8 @@ public class AuthorizeTransactionCommandHandler : IRequestHandler<AuthorizeTrans
         var traceId = request.TraceId;
         var decision = await _routerV2.ResolveAsync(request.Bin, null, null, "AUTH", ct);
         var connectorId = decision.ConnectorId;
+        if (IssuerTransactionService.IsIssuer(connectorId))
+            throw IssuerRequestException.Invalid("cardToken is required for own cards.");
 
         var iso = new IsoMessage { Mti = "0100" };
         iso.Set(3, "000000");

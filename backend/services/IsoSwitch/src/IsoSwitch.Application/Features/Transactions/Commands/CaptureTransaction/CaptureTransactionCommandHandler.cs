@@ -1,4 +1,5 @@
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Domain;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
@@ -18,6 +19,7 @@ public class CaptureTransactionCommandHandler : IRequestHandler<CaptureTransacti
     private readonly IHsmService _hsmSvc;
     private readonly ISwitchEventPublisher _publisher;
     private readonly IIsoAuditService _audit;
+    private readonly IssuerTransactionService _issuer;
 
     public CaptureTransactionCommandHandler(
         IsoSwitchDbContext db,
@@ -25,7 +27,8 @@ public class CaptureTransactionCommandHandler : IRequestHandler<CaptureTransacti
         IRoutingEngineV2 router,
         IHsmService hsmSvc,
         ISwitchEventPublisher publisher,
-        IIsoAuditService audit)
+        IIsoAuditService audit,
+        IssuerTransactionService issuer)
     {
         _db = db;
         _registry = registry;
@@ -33,10 +36,14 @@ public class CaptureTransactionCommandHandler : IRequestHandler<CaptureTransacti
         _hsmSvc = hsmSvc;
         _publisher = publisher;
         _audit = audit;
+        _issuer = issuer;
     }
 
     public async Task<CaptureTransactionResult> Handle(CaptureTransactionCommand request, CancellationToken ct)
     {
+        if (await _issuer.TryCaptureAsync(request, ct) is { } issuerResult)
+            return issuerResult;
+
         // 1. Idempotency Check
         if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
         {
@@ -59,6 +66,8 @@ public class CaptureTransactionCommandHandler : IRequestHandler<CaptureTransacti
         // 2. Resolve Connector via Router
         var decision = await _router.ResolveAsync(request.Bin, null, null, "AUTH", ct);
         var connectorId = decision.ConnectorId;
+        if (IssuerTransactionService.IsIssuer(connectorId))
+            throw IssuerRequestException.Invalid("originalTraceId must refer to the authorization of the own card.");
 
         // 3. Build ISO Message
         var iso = new IsoMessage { Mti = "0200" };
