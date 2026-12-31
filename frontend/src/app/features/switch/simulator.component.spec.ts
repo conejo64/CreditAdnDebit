@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { SimulatorComponent } from './simulator.component';
 import { SwitchService } from './switch.service';
 import { CardService } from '../issuer/cards/card.service';
@@ -102,6 +102,31 @@ describe('SimulatorComponent with own cards', () => {
 
     const [first, second] = service.simulateCapture.calls.allArgs() as [any, string][];
     expect(second).toEqual(first);
+  });
+
+  it('repeats a purchase without an answer with the same key and transaction', () => {
+    service.simulateAuthorize.and.returnValue(throwError(() => ({ status: 503, message: 'unavailable' })));
+    selectOwnCard();
+    component.sendSimulation();
+    component.sendSimulation();
+    component.amount = 20;
+    component.sendSimulation();
+
+    const [first, second, changed] = service.simulateAuthorize.calls.allArgs() as [any, string][];
+    expect(second).toEqual(first);
+    expect(changed[1]).not.toBe(first[1]);
+    expect(changed[0].traceId).not.toBe(first[0].traceId);
+  });
+
+  it('starts a new purchase after an answer or a rejected request', () => {
+    selectOwnCard();
+    component.sendSimulation();
+    service.simulateAuthorize.and.returnValue(throwError(() => ({ status: 400, message: 'invalid' })));
+    component.sendSimulation();
+    component.sendSimulation();
+
+    const keys = service.simulateAuthorize.calls.allArgs().map(args => args[1]);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it('keeps the payload of manual entries and offers no capture', () => {

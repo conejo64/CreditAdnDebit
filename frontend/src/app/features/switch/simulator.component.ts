@@ -357,6 +357,9 @@ export class SimulatorComponent {
    private newTraceId = () => Math.random().toString(36).substring(2, 12).toUpperCase();
    private newStan = () => Math.floor(100000 + Math.random() * 900000).toString();
 
+   // A purchase whose outcome is unknown. Sending the same form again repeats it instead of adding another.
+   private unanswered: { form: string; key: string; traceId: string; stan: string } | null = null;
+
    sendSimulation() {
       // The template already withholds the form, so reaching here means something
       // bypassed it. Refuse anyway: this posts to the real authorization endpoint,
@@ -373,8 +376,11 @@ export class SimulatorComponent {
 
       this.isSending = true;
       const mti = this.source === 'POS' ? '0100' : '0200';
-      const traceId = this.newTraceId();
-      const stan = this.newStan();
+      const form = JSON.stringify([this.source, this.selectedCardId, this.panToken, this.bin, this.amount, this.mcc, this.countryCode, this.pin]);
+      const attempt = this.unanswered?.form === form
+         ? this.unanswered
+         : { form, key: crypto.randomUUID(), traceId: this.newTraceId(), stan: this.newStan() };
+      const { traceId, stan } = attempt;
 
       const ownCard = !!this.selectedCardId;
       const common = {
@@ -403,8 +409,9 @@ export class SimulatorComponent {
       this.appendLog(`>>> Inyectando Socket Virtual ISO ${mti} [STAN: ${stan}]`, 'text-primary-light');
       this.appendLog(`>>> Payload: DE2=${ownCard ? '(token de bóveda)' : this.panToken}, DE4=${this.amount}, DE11=${stan}`, 'text-muted');
 
-      this.switchService.simulateAuthorize(payload, crypto.randomUUID()).subscribe({
+      this.switchService.simulateAuthorize(payload, attempt.key).subscribe({
          next: (res: any) => {
+            this.unanswered = null;
             this.isSending = false;
             this.appendLog(`<<< RESP_MTI: ${parseInt(mti) + 10} [TRANS: ${res.traceId}]`);
             if (res.responseCode === '00') {
@@ -418,6 +425,8 @@ export class SimulatorComponent {
          },
          error: (err: any) => {
             this.isSending = false;
+            // A 4xx is a final answer. Anything else leaves the purchase in doubt.
+            this.unanswered = err.status >= 400 && err.status < 500 ? null : attempt;
             this.appendLog(`!!! Error crítico en socket: ${err.error?.message || err.message || 'Timeout/Connection Refused'}`, 'text-danger-light');
             this.appendLog(`==> Verifique que IsoSwitch esté disponible y reinténtelo.`, 'text-muted');
          }
