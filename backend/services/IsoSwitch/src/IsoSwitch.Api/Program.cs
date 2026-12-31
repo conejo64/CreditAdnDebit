@@ -191,12 +191,8 @@ if (commercialOptions.CanExposeDemoSurfaces && builder.Environment.IsDevelopment
     // v29 - Retry republisher (consumes <topic>.retry and republishes to original after backoff)
     if ((builder.Configuration["Kafka:RetryRepublisher:Enabled"] ?? "true").Equals("true", StringComparison.OrdinalIgnoreCase))
     {
-        builder.Services.AddHostedService(sp =>
-        {
-            var cfg = sp.GetRequiredService<IConfiguration>();
-            var logger = sp.GetRequiredService<ILogger<KafkaRetryRepublisherWorker>>();
-            return new KafkaRetryRepublisherWorker(bootstrapServers: cfg["Kafka:BootstrapServers"] ?? "localhost:9092", groupId: cfg["Kafka:RetryRepublisher:GroupId"] ?? "isoswitch-retry-republisher", clientId: cfg["Kafka:ClientId"] ?? "IsoSwitch.Api", retryTopic: cfg["Kafka:Topics:PciAudit"] ?? "sw.audit.pci" + (cfg["Kafka:Retry:Suffix"] ?? ".retry"), logger: logger, signingSecret: cfg["Kafka:SigningSecret"], baseDelayMs: int.TryParse(cfg["Kafka:RetryRepublisher:BaseDelayMs"], out var bd) ? bd : 500, maxDelayMs: int.TryParse(cfg["Kafka:RetryRepublisher:MaxDelayMs"], out var md) ? md : 30000);
-        });
+        builder.Services.AddHostedService(sp => PciAuditRetryRepublisher.Create(
+            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<KafkaRetryRepublisherWorker>>()));
     }
 }
 
