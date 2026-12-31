@@ -2,13 +2,13 @@
 
 ## 1. Purpose
 
-CardVault stores encrypted PANs under AES-256-GCM with key identifiers managed via `Vault:Keys` configuration. Periodic key rotation is required by:
+CardVault stores encrypted PANs and notification destinations (email, phone) under AES-256-GCM with key identifiers managed via `Vault:Keys` configuration. Periodic key rotation is required by:
 - **PCI-DSS 3.6.4** — cryptographic key management procedures, including key change at defined crypto-periods.
 - **SB Resolución JB-2014-3066** (Junta Bancaria Ecuador) — information security controls for payment data environments.
 
 Rotation involves two steps:
 1. Change the **active key ID** (new tokens encrypt under the new key; old tokens remain encrypted under the old key until re-encrypted).
-2. **Re-encrypt** existing vault entries to the new key in batches.
+2. **Re-encrypt** existing vault entries and notification destinations to the new key in batches.
 
 ---
 
@@ -78,7 +78,7 @@ Expected: `activeKeyId` equals the new key ID.
 
 ## 5. Re-Encryption Procedure
 
-After rotation, old vault entries still encrypted under the previous key must be migrated. Re-encryption runs in batches via the `POST /api/vault/reencrypt?take={n}` endpoint. The `VaultReencryptHostedService` also runs this automatically on a schedule (see `VaultJob` config).
+After rotation, cards and notification destinations still encrypted under the previous key must be migrated. Each batch takes cards first and fills the rest of its limit with notification destinations. Re-encryption runs in batches via the `POST /api/vault/reencrypt?take={n}` endpoint. The `VaultReencryptHostedService` also runs this automatically on a schedule (see `VaultJob` config).
 
 ### 5.1 Trigger a Manual Batch
 
@@ -96,9 +96,9 @@ Authorization: Bearer <admin-jwt>
 }
 ```
 
-Repeat until `updatedCount` returns `0` (no remaining entries under the old key).
+Repeat until `updatedCount` returns `0` (nothing readable left to migrate).
 
-> **Note:** An empty re-encrypt batch (`updatedCount = 0`) produces **no audit row** by design. The outbox audit row is only emitted when at least one record is actually re-encrypted (`updated > 0`). A `noop` batch is a normal steady-state result — it means all vault entries are already encrypted under the active key.
+> **Note:** An empty re-encrypt batch (`updatedCount = 0`) produces **no audit row** by design. The outbox audit row is only emitted when at least one record is actually re-encrypted (`updated > 0`). A `noop` batch is a normal steady-state result — it means nothing readable is left to migrate. Notification destinations that cannot be decrypted are skipped, so `noop` alone does not allow retiring a key: use the check in section 7.
 
 ### 5.2 Monitor Progress
 
@@ -114,14 +114,14 @@ Fields to observe:
 
 ### 5.3 Verify Outbox Audit Rows
 
-Query the `OutboxMessages` table (or the `sw.cardvault.audit` Kafka topic) for re-encryption completion events:
+Query the `"OutboxMessages"` table (or the `sw.cardvault.audit` Kafka topic) for re-encryption completion events:
 
 ```sql
-SELECT payload_json, occurred_on
-FROM outbox_messages
-WHERE topic = 'sw.cardvault.audit'
-  AND payload_json LIKE '%cardvault.reencrypt.batch%'
-ORDER BY occurred_on DESC
+SELECT "PayloadJson", "OccurredOn"
+FROM "OutboxMessages"
+WHERE "Topic" = 'sw.cardvault.audit'
+  AND "PayloadJson" LIKE '%cardvault.reencrypt.batch%'
+ORDER BY "OccurredOn" DESC
 LIMIT 10;
 ```
 
@@ -138,10 +138,10 @@ After rotation + re-encryption, verify the audit trail:
 
 ### 6.1 Rotation audit row
 ```sql
-SELECT payload_json FROM outbox_messages
-WHERE topic = 'sw.cardvault.audit'
-  AND payload_json LIKE '%cardvault.vault.rotate%'
-ORDER BY occurred_on DESC
+SELECT "PayloadJson" FROM "OutboxMessages"
+WHERE "Topic" = 'sw.cardvault.audit'
+  AND "PayloadJson" LIKE '%cardvault.vault.rotate%'
+ORDER BY "OccurredOn" DESC
 LIMIT 1;
 ```
 
@@ -149,13 +149,13 @@ Expected payload fields: `type`, `actor`, `keyId`, `traceId`, `rotatedAt` (UTC).
 
 ### 6.2 Re-encryption audit rows (one per batch)
 ```sql
-SELECT payload_json FROM outbox_messages
-WHERE topic = 'sw.cardvault.audit'
-  AND payload_json LIKE '%cardvault.reencrypt.batch%'
-ORDER BY occurred_on;
+SELECT "PayloadJson" FROM "OutboxMessages"
+WHERE "Topic" = 'sw.cardvault.audit'
+  AND "PayloadJson" LIKE '%cardvault.reencrypt.batch%'
+ORDER BY "OccurredOn";
 ```
 
-Sum of `recordsAffected` across all batches must equal the total vault entries that were under the old key.
+Sum of `recordsAffected` across all batches must equal the cards plus the readable notification destinations that were under the old key.
 
 ---
 
@@ -167,7 +167,15 @@ If the rotation must be reverted:
 2. **Re-encrypt back** — run `POST /api/vault/reencrypt?take=500` until `updatedCount=0` to migrate entries re-encrypted under the new key back to the old key.
 3. **Confirm** via `GET /health/vault` that `activeKeyId` reverts and `lastReencryptStatus=noop`.
 
-> **Important:** Do NOT remove the old key from `Vault:Keys` until all vault entries are fully migrated and verified. Removing a key while entries still reference it will make those entries unreadable.
+> **Important:** Do NOT remove a key from `Vault:Keys` while cards or notification destinations still use it: they become unreadable, and pending notifications end in `DeadLetter`. Restart every instance after rotating, so that none keeps encrypting with the previous key, finish the re-encryption, and check that both counts are zero:
+>
+> ```sql
+> SELECT
+>   (SELECT COUNT(*) FROM "TokenVault" WHERE "KeyId" <> '<active-key>') AS cards,
+>   (SELECT COUNT(*) FROM "CustomerNotificationDeliveries" WHERE "DestinationKeyId" <> '<active-key>') AS notifications;
+> ```
+>
+> If `notifications` stays above zero with `updatedCount=0`, those destinations cannot be decrypted. The log names the corrupt ones; the others use a key that is no longer configured. Add that key back and re-encrypt. If it no longer exists, record that those notifications cannot be sent before continuing.
 
 ---
 

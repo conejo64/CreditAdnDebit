@@ -39,10 +39,11 @@ Provision `Vault__Keys__k3` via the environment/secrets-manager for every enviro
 that needs it (see `backend/deploy/.env.example` for the full list of required
 variables). Do NOT commit the value anywhere. `k1`/`k2` stay loaded alongside `k3`
 during the transition window — `VaultCrypto` requires every key referenced by an
-existing `TokenVault` row to remain loadable until re-encryption completes.
+existing card or notification destination to remain loadable until re-encryption completes.
 
-**Verification:** `GET /health/vault` shows `k3` as an available key; `activeKeyId` is
-still the pre-rotation key at this point.
+**Verification:** the service starts with `k3` configured, and `GET /health/vault` still
+shows the pre-rotation key as `activeKeyId`. It does not list the available keys: if `k3`
+is missing, the rotation in Step 2 answers `400` and changes nothing.
 
 ### Step 2 — Rotate the active key to `k3`
 
@@ -59,10 +60,15 @@ This flips `VaultSettings.ActiveKeyId` to `k3` and emits exactly one
 `cardvault.vault.rotate` audit event. New tokenizations after this point encrypt under
 `k3`; pre-existing records remain under `k1`/`k2` until re-encrypted.
 
+Restart every CardVault instance after rotating, so that none keeps encrypting with the
+previous key.
+
 Automated coverage: `TokenVaultServiceRotateAuditTests`,
 `TokenVaultServiceRotateColdStartAtomicityTests`.
 
 ### Step 3 — Re-encrypt all existing records to `k3`
+
+Batches cover cards and notification destinations (email, phone).
 
 Run the re-encryption batch loop to completion (manually via the admin endpoint, or let
 the `VaultReencryptHostedService` schedule handle it — see vault-key-rotation.md
@@ -86,8 +92,10 @@ status alone.**
 The correct gate condition is:
 
 ```sql
-SELECT COUNT(*) FROM token_vault WHERE key_id NOT IN ('k3');
--- must return 0
+SELECT
+  (SELECT COUNT(*) FROM "TokenVault" WHERE "KeyId" <> 'k3') AS cards,
+  (SELECT COUNT(*) FROM "CustomerNotificationDeliveries" WHERE "DestinationKeyId" <> 'k3') AS notifications;
+-- both must be 0
 ```
 
 `VaultSettings.LastReencryptStatus` is a convenience field, not the gate itself:
@@ -98,7 +106,9 @@ SELECT COUNT(*) FROM token_vault WHERE key_id NOT IN ('k3');
   follow-up" item in `tasks.md` — the base spec is being clarified to state this
   explicitly).
 
-Only the `COUNT(...) == 0` query above is authoritative for "is it safe to revoke".
+Only the query above, with both counts at `0`, is authoritative for "is it safe to revoke".
+If `notifications` stays above zero with nothing left to migrate, see section 7 of
+`vault-key-rotation.md`.
 
 > **This gate is a MANUAL operator check — there is no automated software control that
 > blocks revocation.** The tests below verify the *behavior* the gate reasons about
@@ -125,7 +135,8 @@ Only after Step 4's COUNT gate confirms `0`:
 **Consequence of revoking too early (before Step 4's gate is zero):** any `TokenVault`
 row still referencing `k1`/`k2` becomes permanently undecryptable by the running
 service — `VaultCrypto.DecryptFromParts` throws `Unknown KeyId` for those rows. This is
-intentional fail-loud behavior, not a bug — it is exactly why the gate exists.
+intentional fail-loud behavior, not a bug — it is exactly why the gate exists. Pending
+notifications whose destination uses a revoked key end in `DeadLetter` and are not sent.
 
 Behavior tests: `VaultReencryptionRevocationBehaviorTests.PrematureRevocation_OfStillReferencedKey_FailsLoudlyAtDecrypt`
 (proves the failure mode a premature revocation produces),
@@ -194,7 +205,7 @@ Every collaborator re-clones the repository fresh. Confirm:
 - [ ] Step 1 — Generate `k3`, provision via env/secrets-manager (NOT committed)
 - [ ] Step 2 — Rotate active key to `k3` (`POST /api/vault/rotate-active-key`)
 - [ ] Step 3 — Run re-encryption batches to completion
-- [ ] Step 4 — Verify `COUNT(TokenVault WHERE KeyId NOT IN ('k3')) == 0`
+- [ ] Step 4 — Verify that no card or notification destination uses a key other than `k3`
 - [ ] Step 5 — Revoke `k1`/`k2` from all environment configs; restart CardVault.Api
 - [ ] Step 6 — Rotate Postgres/SQL Server/seed/OpenBanking/IsoSwitch admin key/JWT secrets
 - [ ] Step 7 — Freeze merges to `main`

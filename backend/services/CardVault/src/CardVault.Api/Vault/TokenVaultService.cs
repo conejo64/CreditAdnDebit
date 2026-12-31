@@ -21,8 +21,9 @@ public sealed class TokenVaultService : IPanVault
     private readonly CardVaultDbContext _db;
     private readonly VaultCrypto _crypto;
     private readonly IEventBus _bus;
+    private readonly ILogger<TokenVaultService>? _log;
 
-    public TokenVaultService(CardVaultDbContext db, VaultCrypto crypto, IEventBus bus, VaultSettingsStore settings, VaultOptions vaultOptions, PciOptions pci, PciAuditPublisher pciAudit)
+    public TokenVaultService(CardVaultDbContext db, VaultCrypto crypto, IEventBus bus, VaultSettingsStore settings, VaultOptions vaultOptions, PciOptions pci, PciAuditPublisher pciAudit, ILogger<TokenVaultService>? log = null)
     {
         _db = db;
         _crypto = crypto;
@@ -31,6 +32,7 @@ public sealed class TokenVaultService : IPanVault
         _vaultOptions = vaultOptions;
         _pci = pci;
         _pciAudit = pciAudit;
+        _log = log;
     }
 
     public sealed record SensitiveCardPayload(string Pan, string? ExpiryYyMm);
@@ -201,7 +203,8 @@ public sealed class TokenVaultService : IPanVault
     }
 
     /// <summary>
-    /// Re-encrypts existing vault entries to the currently active key.
+    /// Re-encrypts existing vault entries and notification destinations to the currently active key.
+    /// <paramref name="take"/> limits both together: cards first, then destinations with what is left.
     /// Batch operation for controlled migration after a rotation.
     /// </summary>
     public async Task<ReEncryptBatchResponse> ReEncryptBatchAsync(int take, string actor, string? traceId, CancellationToken ct)
@@ -227,9 +230,13 @@ public sealed class TokenVaultService : IPanVault
             e.NonceB64 = parts.nonceB64;
             e.CiphertextB64 = parts.cipherB64;
             e.TagB64 = parts.tagB64;
+            // Always written with its ciphertext, even when unchanged here: another process may have moved the row.
+            _db.Entry(e).Property(x => x.KeyId).IsModified = true;
 
             updated++;
         }
+
+        updated += await ReEncryptDestinationsAsync(take - updated, active, ct);
 
         if (updated > 0)
         {
@@ -255,6 +262,52 @@ public sealed class TokenVaultService : IPanVault
         await _settings.UpdateReencryptStateAsync(updated > 0 ? "completed" : "noop", updated, ct);
 
         return new ReEncryptBatchResponse(active, updated, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// Stages notification destinations under the active key; the caller saves them with the batch.
+    /// An unreadable destination is left unchanged and skipped, so it cannot hold back the others.
+    /// </summary>
+    private async Task<int> ReEncryptDestinationsAsync(int limit, string active, CancellationToken ct)
+    {
+        var oldKeys = _crypto.KeyIds.Where(k => k != active).ToList();
+        var pending = _db.CustomerNotificationDeliveries
+            .Where(x => oldKeys.Contains(x.DestinationKeyId!)
+                && x.DestinationNonceB64 != null && x.DestinationCipherB64 != null && x.DestinationTagB64 != null)
+            .OrderBy(x => x.CreatedOn).ThenBy(x => x.Id);
+
+        var updated = 0;
+        var read = 0;
+        while (updated < limit)
+        {
+            // Nothing is saved inside this loop, so rows already read keep their position.
+            var page = await pending.Skip(read).Take(Math.Max(limit - updated, 100)).ToListAsync(ct);
+            if (page.Count == 0) break;
+            read += page.Count;
+
+            foreach (var d in page)
+            {
+                if (updated == limit) break;
+
+                string destination;
+                try
+                {
+                    destination = _crypto.DecryptFromParts<string>(d.DestinationKeyId!, d.DestinationNonceB64!, d.DestinationCipherB64!, d.DestinationTagB64!);
+                }
+                catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException or JsonException or InvalidOperationException)
+                {
+                    _log?.LogWarning("Notification delivery {DeliveryId} was not re-encrypted: its destination cannot be decrypted with key {KeyId} ({Error})",
+                        d.Id, d.DestinationKeyId, ex.GetType().Name);
+                    continue;
+                }
+
+                (d.DestinationKeyId, d.DestinationNonceB64, d.DestinationCipherB64, d.DestinationTagB64) = _crypto.EncryptToParts(destination);
+                _db.Entry(d).Property(x => x.DestinationKeyId).IsModified = true;
+                updated++;
+            }
+        }
+
+        return updated;
     }
 
     /// <summary>
