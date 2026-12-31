@@ -53,8 +53,10 @@ export class SwitchService {
         return this.http.get<TransactionResponse>(`${environment.isoSwitchUrl}/transactions`);
     }
 
-    simulateAuthorize(payload: any): Observable<any> {
-        return this.http.post(`${environment.isoSwitchUrl}/iso/authorize`, payload);
+    simulateAuthorize(payload: any, key: string): Observable<any> {
+        return this.http.post(`${environment.isoSwitchUrl}/iso/authorize`, payload, {
+            headers: { 'Idempotency-Key': key }
+        });
     }
 
     simulateReversal(payload: any, key: string): Observable<any> {
@@ -63,7 +65,9 @@ export class SwitchService {
         });
     }
 
-    simulateCapture(payload: any): Observable<any> {
-        return this.http.post(`${environment.isoSwitchUrl}/iso/capture`, payload);
+    simulateCapture(payload: any, key: string): Observable<any> {
+        return this.http.post(`${environment.isoSwitchUrl}/iso/capture`, payload, {
+            headers: { 'Idempotency-Key': key }
+        });
     }
 }
