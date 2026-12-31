@@ -1,0 +1,43 @@
+# Issuer authorization of own cards: IsoSwitch asks CardVault over HTTPS before approving.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.issuer.yml up -d
+# Certificate, credential, rollout and rollback: docs/runbooks/issuer-authorization-rollout.md
+services:
+  cardvault:
+    environment:
+      # These endpoints replace ASPNETCORE_URLS. 5143 is not published to the host.
+      - Kestrel__Endpoints__Http__Url=http://+:5101
+      - Kestrel__Endpoints__Internal__Url=https://+:5143
+      - Kestrel__Endpoints__Internal__Certificate__Path=/run/secrets/cardvault_internal_tls_cert
+      - Kestrel__Endpoints__Internal__Certificate__KeyPath=/run/secrets/cardvault_internal_tls_key
+      - IssuerApi__ClientId=isoswitch
+      - IssuerApi__SecretHashes__0=${ISSUER_SECRET_HASH:?set ISSUER_SECRET_HASH in .env (SHA-256 of the issuer secret, hex)}
+      - IssuerApi__SecretHashes__1=${ISSUER_NEXT_SECRET_HASH:-}
+    secrets:
+      - cardvault_internal_tls_cert
+      - cardvault_internal_tls_key
+
+  isoswitch:
+    environment:
+      - IssuerAuthorization__Enabled=${ISSUER_AUTHORIZATION_ENABLED:-false}
+      - IssuerAuthorization__BaseUrl=https://cardvault:5143
+      - IssuerAuthorization__ClientId=isoswitch
+      - IssuerAuthorization__ClientSecretPath=/run/secrets/issuer_client_secret
+      - IssuerAuthorization__OwnBins__0=${ISSUER_OWN_BIN:?set ISSUER_OWN_BIN in .env (six-digit BIN issued by CardVault)}
+      # Trusts the internal CA in addition to the public ones in /etc/ssl/certs.
+      - SSL_CERT_FILE=/run/secrets/internal_ca
+    secrets:
+      - issuer_client_secret
+      - internal_ca
+    depends_on:
+      cardvault:
+        condition: service_started
+
+secrets:
+  cardvault_internal_tls_cert:
+    file: ./secrets/cardvault-internal.crt
+  cardvault_internal_tls_key:
+    file: ./secrets/cardvault-internal.key
+  internal_ca:
+    file: ./secrets/internal-ca.crt
+  issuer_client_secret:
+    file: ./secrets/issuer-client-secret
