@@ -22,19 +22,6 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Transactions.ReversalAttempt", b =>
-                {
-                    b.Property<string>("TraceId").HasColumnType("text");
-                    b.Property<Guid>("ReversalId").HasColumnType("uuid");
-                    b.Property<DateTimeOffset>("CreatedOn").HasColumnType("timestamp with time zone");
-                    b.Property<string>("Outcome").IsRequired().HasColumnType("text");
-                    b.Property<string>("ResponseCode").IsRequired().HasColumnType("text");
-                    b.Property<string>("Rrn").IsRequired().HasColumnType("text");
-                    b.HasKey("TraceId", "ReversalId");
-                    b.HasIndex("TraceId").IsUnique().HasFilter("\"Outcome\" <> 'DECLINED'");
-                    b.ToTable("ReversalAttempts", (string)null);
-                });
-
             modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Audit.AuditEventEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -266,9 +253,6 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
 
-                    b.Property<Guid?>("ReversalId")
-                        .HasColumnType("uuid");
-
                     b.Property<string>("FieldsJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -277,6 +261,9 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(4)
                         .HasColumnType("character varying(4)");
+
+                    b.Property<Guid?>("ReversalId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("TraceId")
                         .IsRequired()
@@ -387,6 +374,83 @@ namespace IsoSwitch.Infrastructure.Persistence.Migrations
                     b.HasIndex("BinStart", "BinEnd");
 
                     b.ToTable("RoutingRulesV2", (string)null);
+                });
+
+            modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Transactions.IssuerOperation", b =>
+                {
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("AuthorizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("NextAttemptOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("TraceId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("OperationId");
+
+                    b.HasIndex("NextAttemptOn")
+                        .HasFilter("\"NextAttemptOn\" IS NOT NULL");
+
+                    b.ToTable("IssuerOperations", (string)null);
+                });
+
+            modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Transactions.ReversalAttempt", b =>
+                {
+                    b.Property<string>("TraceId")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ReversalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ResponseCode")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Rrn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("TraceId", "ReversalId");
+
+                    b.HasIndex("TraceId")
+                        .IsUnique()
+                        .HasFilter("\"Outcome\" <> 'DECLINED'");
+
+                    b.ToTable("ReversalAttempts", (string)null);
                 });
 
             modelBuilder.Entity("IsoSwitch.Infrastructure.Persistence.Transactions.TransactionEntity", b =>
