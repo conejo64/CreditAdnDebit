@@ -277,7 +277,7 @@ public sealed class IssuerCaptureAndReversalTests(PostgresFixture fixture)
         var host = scenario.Host();
         (string, object?)[] captures =
         [
-            ("bin", OtherBin), ("amount", 0m), ("amount", -5m), ("amount", 1.005m), ("currency", "978"), ("stan", " "), ("traceId", null),
+            ("bin", OtherBin), ("amount", 0m), ("amount", -5m), ("amount", 1.005m), ("currency", "978"), ("stan", " "), ("stan", "12345"), ("traceId", null),
             ("pan", "4539578763621486"), ("track2", "4539578763621486=2912"), ("pinBlock", "A1B2C3D4E5F60718"), ("emvTlv", "5A08")
         ];
         (string, object?)[] reversals = [("currency", "978"), ("pinBlock", "A1B2C3D4E5F60718"), ("emvTlv", "5A08")];

@@ -124,6 +124,16 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
         (await scenario.RowsAsync()).Should().Be((0, 0));
     }
 
+    [Fact(DisplayName = "The country is sent in uppercase, so CardVault's country blocks match")]
+    public async Task Country_is_normalized()
+    {
+        await using var scenario = await CreateAsync(fixture);
+
+        await scenario.Host().PostAsync(Authorize, Request("t-kp", changes: ("countryCode", " kp ")), Guid.NewGuid().ToString());
+
+        scenario.Vault.Calls.Should().ContainSingle().Which.Body!.Value.GetProperty("countryCode").GetString().Should().Be("KP");
+    }
+
     [Fact(DisplayName = "A routed BIN missing from OwnBins still needs a card token and an original")]
     public async Task Routed_but_not_listed()
     {
@@ -145,9 +155,9 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
         (string Name, object? Value)[] invalid =
         [
             ("cardToken", null), ("cardToken", " "), ("cardToken", "4539578763621486"), ("mcc", null), ("mcc", "54"),
-            ("mcc", "54A1"), ("countryCode", null), ("countryCode", "218"), ("amount", 0m), ("amount", -1m),
+            ("mcc", "54A1"), ("countryCode", null), ("countryCode", "218"), ("countryCode", "PRK"), ("countryCode", "K1"), ("countryCode", "ÑP"), ("mcc", "54112"), ("amount", 0m), ("amount", -1m),
             ("amount", 10.001m), ("amount", 10000000000m), ("currency", "978"), ("currency", null),
-            ("stan", null), ("stan", "1234567"), ("stan", "12A"), ("traceId", " "), ("merchantId", null), ("terminalId", null),
+            ("stan", null), ("stan", "1234567"), ("stan", "12345"), ("stan", "12A"), ("traceId", " "), ("merchantId", null), ("terminalId", null),
             ("pan", "4539578763621486"), ("track2", "4539578763621486=2912"), ("pinBlock", "A1B2C3D4E5F60718"), ("emvTlv", "5A08")
         ];
 

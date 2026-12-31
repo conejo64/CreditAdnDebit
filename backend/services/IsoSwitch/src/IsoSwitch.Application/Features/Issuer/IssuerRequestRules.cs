@@ -26,8 +26,8 @@ internal static class IssuerRequestRules
 
         // Digits only would be a PAN sent in the wrong field.
         Require(HasValue(request.CardToken) && !request.CardToken!.Trim().All(char.IsAsciiDigit), "cardToken must be a vault token.");
-        Require(IsMcc(request.Mcc), "mcc must have four digits.");
-        Require(IsCountry(request.CountryCode), "countryCode must be an ISO 3166 two-letter code.");
+        Require(IsDigits(request.Mcc, 4), "mcc must have four digits.");
+        Require(IsCountry(request.CountryCode), "countryCode must be an ISO 3166-1 two-letter code.");
         Require(HasValue(request.MerchantId) && HasValue(request.TerminalId), "merchantId and terminalId are required.");
     }
 
@@ -65,13 +65,16 @@ internal static class IssuerRequestRules
         Require(HasValue(traceId), "traceId is required.");
         Require(amount is > 0 and <= MaxAmount && decimal.Round(amount, 2) == amount, "amount must be above zero with at most two decimals.");
         Require(Currency(currency) == "840", "currency must be US dollars (840 or USD).");
-        Require(HasValue(stan) && stan!.Trim() is { Length: <= 6 } digits && digits.All(char.IsAsciiDigit), "stan must have one to six digits.");
+        Require(IsDigits(stan, 6), "stan must have six digits.");
     }
 
     private static void RejectSecrets(params string?[] values) =>
         Require(!values.Any(HasValue), "PAN, track data, PIN block and EMV data are not accepted for own cards.");
 
-    private static bool IsMcc(string? value) => value?.Trim() is { Length: 4 } mcc && mcc.All(char.IsAsciiDigit);
+    private static bool IsDigits(string? value, int length) =>
+        value?.Trim() is { } digits && digits.Length == length && digits.All(char.IsAsciiDigit);
+
+    // CardVault compares the country as text: any other format would slip past a country block.
     private static bool IsCountry(string? value) => value?.Trim() is { Length: 2 } country && country.All(char.IsAsciiLetter);
     private static bool HasValue(string? value) => !string.IsNullOrWhiteSpace(value);
 
