@@ -142,7 +142,8 @@ A 400 or 409 to an authorization cannot prove that no hold exists, so it is void
 
 - Amount above zero with at most two decimals (the existing conversion truncates silently).
 - Currency `840` or `USD`. Accounts have no currency field, so any other would be posted as dollars.
-- `mcc` and `countryCode` are mandatory on authorize. Without them the blocked-merchant and blocked-country rules are skipped, not failed.
+- `mcc` and `countryCode` are mandatory on authorize. Without them the blocked-merchant and blocked-country rules are skipped, not failed. `countryCode` is two letters (ISO 3166-1 alpha-2): the rules compare text, so another format would bypass a block. `mcc` is four digits and `stan` six.
+- The BIN must equal the one stored on the card.
 - No PAN, track 2, PIN block or `emvTlv`; EMV data can carry the PAN and track 2 (tags 5A and 57).
 
 ### D12. Contract between the services

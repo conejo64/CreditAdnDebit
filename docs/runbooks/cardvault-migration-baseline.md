@@ -35,7 +35,7 @@ and leaves no pending migration (model and snapshot agree).
 | Database state | What happens at startup (non-Development) | What you must do |
 |---|---|---|
 | Empty (no tables) | `Migrate()` applies the baseline. | Nothing. |
-| Schema present, **no** `__EFMigrationsHistory` table or no rows (created with `EnsureCreated()`) | `MigrationBaselineAdoption` inserts the baseline row and logs a warning; `Migrate()` is then a no-op. | Nothing, but read the log line and keep it. |
+| Schema present, **no** `__EFMigrationsHistory` table or no rows (created with `EnsureCreated()`) | `MigrationBaselineAdoption` logs an error and adopts nothing; `Migrate()` then fails because the tables exist. | Recreate it, or see "Database created with `EnsureCreated()` before a later migration". |
 | `__EFMigrationsHistory` has the baseline row | `Migrate()` is a no-op (or applies later migrations). | Nothing. |
 | `__EFMigrationsHistory` has **pre-baseline** rows | `Migrate()` fails: it would try to create tables that already exist (`42P07`). | Manual step below. |
 | Development environment | `EnsureCreated()` as before; migrations are not involved. | Nothing. |
@@ -54,6 +54,21 @@ runs before `Migrate()` on the non-Development path of `CardVault.Api/Program.cs
 4. Returns `false` when the `Customers` table does not exist (empty database: `Migrate()` owns it).
 5. Otherwise creates `__EFMigrationsHistory` if missing, inserts
    `('20261006152735_InitialBaseline', '<EF Core product version>')`, logs a warning, and returns `true`.
+
+Since `20261231211319_AddIssuerAuthorizations` the chain has more than one migration, so step 2 always
+returns `false`: a database created with `EnsureCreated()` is no longer adopted automatically.
+
+### Database created with `EnsureCreated()` before a later migration
+
+`EnsureCreated()` does nothing when the database already has tables, so new tables never appear in an
+existing development database. Recreate it, or keep its data and apply the missing migration by hand:
+
+```powershell
+dotnet ef migrations script InitialBaseline AddIssuerAuthorizations --project backend/services/CardVault/src/CardVault.Infrastructure.Persistence --startup-project backend/services/CardVault/src/CardVault.Api --output issuer-authorizations.sql
+```
+
+Take a backup and review the script. First create `__EFMigrationsHistory` and insert the baseline row with the
+manual SQL below, then run the script with `psql`; it writes its own history row.
 
 The helper is idempotent: on the second run step 3 short-circuits. It is covered by
 `CardVault.IntegrationTests/Migrations/BaselineAdoptionTest.cs`.
@@ -104,10 +119,6 @@ dotnet ef migrations add <Name> `
 Keep the generated `.Designer.cs` and `CardVaultDbContextModelSnapshot.cs` intact. `CleanDatabaseMigrateTest`
 asserts that no migration is pending after `Migrate()`, so a trimmed Designer or a stale snapshot
 fails CI on the integration job.
-
-Note for the day a second migration lands: step 2 of the adoption helper will start refusing
-`EnsureCreated()` databases. Development databases should then be recreated (they are disposable),
-or adopted by hand by inserting every migration ID that the current model already includes.
 
 ## Observations recorded while generating the baseline (not changed here)
 

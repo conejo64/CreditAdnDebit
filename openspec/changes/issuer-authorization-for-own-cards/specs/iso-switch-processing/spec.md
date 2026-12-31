@@ -78,6 +78,10 @@ Requests on the issuer route SHALL carry a UUID `Idempotency-Key`, an amount abo
 - WHEN a mandatory value is missing or invalid, or a card secret is present
 - THEN the request is rejected before anything is stored or sent
 
+#### Scenario: Country in another format
+- WHEN `countryCode` is numeric or has three letters
+- THEN the request is rejected
+
 #### Scenario: Token does not leave the request
 - WHEN an authorization completes
 - THEN the token does not appear in transactions, audit, events or logs
