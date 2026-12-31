@@ -24,7 +24,7 @@ Run this on a trusted machine. The secret has 32 random bytes and goes to a file
 
 ```bash
 umask 077
-openssl rand -base64 32 | tr -d '\n' > issuer-secret
+openssl rand -base64 32 | tr -d '\r\n' > issuer-secret
 sha256sum < issuer-secret | cut -d' ' -f1
 ```
 

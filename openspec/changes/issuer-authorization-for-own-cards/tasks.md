@@ -48,7 +48,7 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 7. End to end
 
-- [ ] 7.1 Compose configuration and secret, with HTTPS between services
-- [ ] 7.2 Simulator screen: card token, merchant category, country, original transaction and idempotency key
-- [ ] 7.3 Both real services on temporary databases: approve, decline, capture, reverse, CardVault stopped mid-call, IsoSwitch restarted mid-call
-- [ ] 7.4 Rollout and rollback runbook
+- [x] 7.1 Compose configuration and secret, with HTTPS between services
+- [x] 7.2 Simulator screen: card token, merchant category, country, original transaction and idempotency key
+- [x] 7.3 Both real services on temporary databases: approve, decline, capture, reverse, CardVault stopped mid-call, IsoSwitch restarted mid-call
+- [x] 7.4 Rollout and rollback runbook
