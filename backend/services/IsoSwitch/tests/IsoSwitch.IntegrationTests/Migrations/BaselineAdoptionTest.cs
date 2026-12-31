@@ -42,19 +42,19 @@ public sealed class BaselineAdoptionTest
         // This disposable schema was just created from the current model, not a historical one.
         var history = db.GetService<IHistoryRepository>();
         await db.Database.ExecuteSqlRawAsync(history.GetCreateIfNotExistsScript());
-        foreach (var id in new[] { MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId })
+        foreach (var id in new[] { MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId, CleanDatabaseMigrateTest.IssuerOperationsMigrationId })
             await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, ProductInfo.GetVersion())));
 
         await db.Database.MigrateAsync();
 
         var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
-        applied.Should().Equal(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId);
-        (await CountHistoryRowsAsync(db)).Should().Be(3);
+        applied.Should().Equal(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId, CleanDatabaseMigrateTest.IssuerOperationsMigrationId);
+        (await CountHistoryRowsAsync(db)).Should().Be(4);
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
 
         var again = await MigrationBaselineAdoption.TryAdoptBaselineAsync(db, NullLogger.Instance);
         again.Should().BeFalse("adoption is idempotent once a migration is recorded");
-        (await CountHistoryRowsAsync(db)).Should().Be(3);
+        (await CountHistoryRowsAsync(db)).Should().Be(4);
     }
 
     [Fact(DisplayName = "An empty database is not adopted; Migrate() owns it")]
@@ -69,7 +69,7 @@ public sealed class BaselineAdoptionTest
         (await db.Database.GetAppliedMigrationsAsync()).Should().BeEmpty();
 
         await db.Database.MigrateAsync();
-        (await CountHistoryRowsAsync(db)).Should().Be(3);
+        (await CountHistoryRowsAsync(db)).Should().Be(4);
     }
 
     private static async Task<int> CountHistoryRowsAsync(IsoSwitchDbContext db)

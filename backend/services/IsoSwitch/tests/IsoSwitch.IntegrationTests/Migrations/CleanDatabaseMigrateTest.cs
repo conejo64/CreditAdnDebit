@@ -15,6 +15,8 @@ namespace IsoSwitch.IntegrationTests.Migrations;
 [Trait(Category.TraitName, Category.Integration)]
 public sealed class CleanDatabaseMigrateTest
 {
+    internal const string IssuerOperationsMigrationId = "20261231211352_IssuerOperations";
+
     private readonly PostgresFixture _fixture;
 
     public CleanDatabaseMigrateTest(PostgresFixture fixture)
@@ -34,14 +36,14 @@ public sealed class CleanDatabaseMigrateTest
         await using var db = new IsoSwitchDbContext(options);
 
         var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
-        pending.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId);
+        pending.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId, IssuerOperationsMigrationId);
 
         await db.Database.MigrateAsync();
 
         var historyRows = await db.Database
             .SqlQueryRaw<string>("SELECT \"MigrationId\" AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .ToListAsync();
-        historyRows.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId);
+        historyRows.Should().BeEquivalentTo(MigrationBaselineAdoption.BaselineMigrationId, LinkedReversalAudit.MigrationId, ClaimLinkedReversal.MigrationId, IssuerOperationsMigrationId);
 
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty(
             "every migration in the assembly was applied");
