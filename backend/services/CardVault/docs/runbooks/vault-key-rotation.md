@@ -176,6 +176,7 @@ If the rotation must be reverted:
 | Symptom | Cause | Resolution |
 |---------|-------|------------|
 | `429 Too Many Requests` on rotation | `vault_admin_ops` PermitLimit exhausted | Wait for the window to reset, or apply the env-var override from Section 3. |
+| `400 Bad Request` with `Unknown KeyId` on rotation | The key id is mistyped or not in `Vault:Keys` | Nothing changed. Configure the key, redeploy, and rotate again. |
 | `403 Forbidden` | Caller does not have `CanRotateVaultKeys` | Re-authenticate with an Admin account or add `vault:rotate-keys` perm claim. |
 | Audit row missing after rotation | `EfOutboxPublisher` not running or Kafka unreachable | Check hosted service logs; outbox row is durable — it will be delivered when connectivity is restored. |
 | `InvalidOperationException` on startup: "vault_admin_ops is not registered" | `Program.cs` missing the `AddPolicy("vault_admin_ops")` call | Check `Program.cs` rate-limiter registration block; ensure the policy is added. |

@@ -14,6 +14,9 @@ public interface IPanVault
     Task<(string ActiveKeyId, IReadOnlyList<string> AvailableKeyIds)> GetActiveKeyInfoAsync(CancellationToken ct);
 }
 
+/// <summary>The requested vault key id is not configured in this service.</summary>
+public sealed class UnknownVaultKeyException(string keyId) : InvalidOperationException($"Unknown KeyId: {keyId}");
+
 public sealed record TokenizeResult(string Token, string MaskedPan, string? Bin, string KeyId, DateTimeOffset CreatedOn);
 public sealed record DetokenizeResult(string Token, string Pan, string? ExpiryYyMm, string KeyId);
 public sealed record TokenMetadataResult(string Token, string? MaskedPan, string? Bin, string KeyId, DateTimeOffset CreatedOn, DateTimeOffset? LastAccessedOn);

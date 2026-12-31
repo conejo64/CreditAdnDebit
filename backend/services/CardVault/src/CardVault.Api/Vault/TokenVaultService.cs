@@ -157,6 +157,9 @@ public sealed class TokenVaultService : IPanVault
     
     public async Task<RotateKeyResponse> RotateActiveKeyAsync(string newActiveKeyId, string actor, string? traceId, CancellationToken ct)
     {
+        // Checked before any write: a stored unknown key would break tokenization and the next startup.
+        _crypto.EnsureKnownKey(newActiveKeyId);
+
         var rotatedOn = DateTimeOffset.UtcNow;
 
         // Resolve (or cold-start-create) the VaultSettings singleton first.

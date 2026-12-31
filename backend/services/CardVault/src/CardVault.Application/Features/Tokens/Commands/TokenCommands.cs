@@ -54,8 +54,15 @@ public class RotateActiveKeyCommandHandler : IRequestHandler<RotateActiveKeyComm
 
     public async Task<IResult> Handle(RotateActiveKeyCommand request, CancellationToken cancellationToken)
     {
-        var res = await _svc.RotateActiveKeyAsync(request.KeyId, request.Actor, request.TraceId, cancellationToken);
-        return Results.Ok(res);
+        try
+        {
+            var res = await _svc.RotateActiveKeyAsync(request.KeyId, request.Actor, request.TraceId, cancellationToken);
+            return Results.Ok(res);
+        }
+        catch (UnknownVaultKeyException ex)
+        {
+            return Results.BadRequest(new { message = ex.Message });
+        }
     }
 }
 
