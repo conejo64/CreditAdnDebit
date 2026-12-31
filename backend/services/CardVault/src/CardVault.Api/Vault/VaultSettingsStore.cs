@@ -7,10 +7,12 @@ namespace CardVault.Api.Vault;
 public sealed class VaultSettingsStore
 {
     private readonly CardVaultDbContext _db;
+    private readonly VaultCrypto _crypto;
 
-    public VaultSettingsStore(CardVaultDbContext db)
+    public VaultSettingsStore(CardVaultDbContext db, VaultCrypto crypto)
     {
         _db = db;
+        _crypto = crypto;
     }
 
     public async Task<VaultSettingsEntity> GetAsync(CancellationToken ct)
@@ -18,11 +20,15 @@ public sealed class VaultSettingsStore
         var s = await _db.VaultSettings.OrderBy(x => x.UpdatedOn).FirstOrDefaultAsync(ct);
         if (s is not null) return s;
 
-        // create singleton row
+        // First start: the configured key becomes the stored one, which wins from then on.
+        // Checked before storing, so a wrong configuration can be corrected without touching the database.
+        var initialKeyId = _crypto.ActiveKeyId;
+        _crypto.EnsureKnownKey(initialKeyId);
+
         s = new VaultSettingsEntity
         {
             Id = Guid.NewGuid(),
-            ActiveKeyId = "k1",
+            ActiveKeyId = initialKeyId,
             UpdatedOn = DateTimeOffset.UtcNow,
             LastReencryptUpdated = 0
         };

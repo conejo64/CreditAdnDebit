@@ -47,7 +47,7 @@ public sealed class TokenVaultServiceRotateColdStartAtomicityTests
         };
         var crypto   = new VaultCrypto(vaultOpt);
         var bus      = new NullEventBus();
-        var settings = new VaultSettingsStore(db);
+        var settings = new VaultSettingsStore(db, crypto);
         var pciOpt   = new PciOptions();
         var pciAudit = new PciAuditPublisher(bus);
         var svc      = new TokenVaultService(db, crypto, bus, settings, vaultOpt, pciOpt, pciAudit);
@@ -68,7 +68,7 @@ public sealed class TokenVaultServiceRotateColdStartAtomicityTests
         };
         var crypto   = new VaultCrypto(vaultOpt);
         var bus      = new NullEventBus();
-        var settings = new VaultSettingsStore(db);
+        var settings = new VaultSettingsStore(db, crypto);
         var pciOpt   = new PciOptions();
         var pciAudit = new PciAuditPublisher(bus);
         return new TokenVaultService(db, crypto, bus, settings, vaultOpt, pciOpt, pciAudit);

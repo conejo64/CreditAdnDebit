@@ -89,7 +89,7 @@ public sealed class VaultRotateUnknownKeyTests : IClassFixture<CardVaultWebAppli
             }
         };
         var bus = new NullEventBus();
-        return new TokenVaultService(db, new VaultCrypto(options), bus, new VaultSettingsStore(db), options, new PciOptions(), new PciAuditPublisher(bus));
+        return new TokenVaultService(db, new VaultCrypto(options), bus, new VaultSettingsStore(db, new VaultCrypto(options)), options, new PciOptions(), new PciAuditPublisher(bus));
     }
 
     private sealed class NullEventBus : IEventBus
