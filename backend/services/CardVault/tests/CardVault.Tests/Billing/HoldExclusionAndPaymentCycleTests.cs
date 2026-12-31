@@ -1,9 +1,7 @@
-using System.Reflection;
 using CardVault.Application.Contracts;
 using CardVault.Application.Features.Billing.Commands;
 using CardVault.Application.Services;
 using CardVault.Domain;
-using CardVault.Infrastructure.Messaging.Consumers;
 using CardVault.Infrastructure.Persistence;
 using CardVault.Infrastructure.Persistence.Billing;
 using CardVault.Infrastructure.Persistence.Issuer;
@@ -148,7 +146,7 @@ public sealed class HoldExclusionAndPaymentCycleTests : IDisposable
         });
         await _db.SaveChangesAsync();
 
-        await InvokeUpdateOpenStatementAsync(accountId, On(2025, 1, 15));
+        await _billing.RecalculateOpenStatementAsync(accountId, On(2025, 1, 15), CancellationToken.None);
 
         var st = await _db.Statements.AsNoTracking().FirstAsync(x => x.Id == statementId);
         st.PreviousBalance.Should().Be(100m);
@@ -322,19 +320,6 @@ public sealed class HoldExclusionAndPaymentCycleTests : IDisposable
         var value = result.GetType().GetProperty("Value")!.GetValue(result)!;
         var statement = value.GetType().GetProperty("statement")!.GetValue(value);
         return statement.Should().BeOfType<StatementEntity>().Subject;
-    }
-
-    private async Task InvokeUpdateOpenStatementAsync(Guid accountId, DateTimeOffset postedOn)
-    {
-        var method = typeof(SwitchTxnConsumer).GetMethod(
-            "UpdateOpenStatementAsync",
-            BindingFlags.NonPublic | BindingFlags.Static,
-            binder: null,
-            types: [typeof(CardVaultDbContext), typeof(MinimumPaymentService), typeof(BillingService), typeof(Guid), typeof(DateTimeOffset), typeof(CancellationToken)],
-            modifiers: null);
-
-        method.Should().NotBeNull();
-        await (Task)method!.Invoke(null, [_db, _minPay, _billing, accountId, postedOn, CancellationToken.None])!;
     }
 
     private async Task<Guid> SeedCreditAccountAsync()

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using BuildingBlocks.Outbox;
 using BuildingBlocks.Security;
@@ -15,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace CardVault.IntegrationTests.IssuerAuthorizations;
 
@@ -32,10 +34,12 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
 
     public StubEventBus Bus { get; } = new();
 
+    public RecordingLogger Log { get; } = new();
+
     public async Task InitializeAsync()
     {
         _connectionString = await postgres.CreateDatabaseAsync();
-        _factory = new Factory(_connectionString, Bus);
+        _factory = new Factory(_connectionString, Bus, Log);
         _ = _factory.Services;
     }
 
@@ -137,7 +141,19 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
             => Hangs ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
     }
 
-    private sealed class Factory(string connectionString, IEventBus bus) : WebApplicationFactory<Program>
+    public sealed class RecordingLogger : ILogger<IssuerAuthorizationService>
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Enqueue((level, formatter(state, exception)));
+    }
+
+    private sealed class Factory(string connectionString, IEventBus bus, RecordingLogger log) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -158,6 +174,7 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
                 services.AddSingleton(new DbContextOptionsBuilder<IdentityAppDbContext>()
                     .UseInMemoryDatabase($"identity-{Guid.NewGuid():N}").Options);
                 services.AddSingleton(bus);
+                services.AddSingleton<ILogger<IssuerAuthorizationService>>(log);
             });
         }
     }

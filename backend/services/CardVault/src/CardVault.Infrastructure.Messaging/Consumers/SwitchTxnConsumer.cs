@@ -369,84 +369,12 @@ public sealed class SwitchTxnConsumer : BackgroundService
     {
         try
         {
-            var db = scope.ServiceProvider.GetRequiredService<CardVaultDbContext>();
-            var minPay = scope.ServiceProvider.GetRequiredService<MinimumPaymentService>();
             var billing = scope.ServiceProvider.GetRequiredService<BillingService>();
-            await UpdateOpenStatementAsync(db, minPay, billing, accountId, postedOn, ct);
+            await billing.RecalculateOpenStatementAsync(accountId, postedOn, ct);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Open statement recalculation failed (non-fatal).");
         }
-    }
-
-    private static async Task UpdateOpenStatementAsync(CardVaultDbContext db,
-        MinimumPaymentService minPay,
-        BillingService billing,
-        Guid accountId,
-        DateTimeOffset postedOn,
-        CancellationToken ct)
-    {
-        var st = await db.Statements.FirstOrDefaultAsync(x =>
-            x.AccountId == accountId &&
-            x.Status == StatementStatus.Open &&
-            postedOn.UtcDateTime >= x.CycleStart &&
-            postedOn.UtcDateTime <= x.CycleEnd, ct);
-
-        if (st is null) return;
-
-        var cycleStart = st.CycleStart;
-        var cycleEnd = st.CycleEnd;
-
-        // Billable ledger before the cycle (mirrors BillingService.GenerateStatementAsync): authorization
-        // holds are shadow entries and never posted debt; deferred principal is owed but billed through
-        // installments, so neither enters a statement balance directly.
-        var prevBalance = await db.LedgerEntries.AsNoTracking()
-            .Where(x => x.AccountId == accountId &&
-                        x.PostedOn < cycleStart &&
-                        x.Type != LedgerEntryType.AuthorizationHold &&
-                        x.Type != LedgerEntryType.DeferredPrincipal)
-            .SumAsync(x => x.Amount, ct);
-
-        var cycleEntries = await db.LedgerEntries.AsNoTracking()
-            .Where(x => x.AccountId == accountId && x.PostedOn >= cycleStart && x.PostedOn <= cycleEnd)
-            .ToListAsync(ct);
-
-        st.PreviousBalance = prevBalance;
-
-        // Purchases include PURCHASE + CLEARING + signed adjustments. Holds are excluded.
-        // Credit types (refund, reversal, chargeback) are negative and reported with payments,
-        // mirroring BillingService.GenerateStatementAsync.
-        st.Purchases = cycleEntries.Where(x =>
-                x.Type == LedgerEntryType.Purchase ||
-                x.Type == LedgerEntryType.Clearing ||
-                x.Type == LedgerEntryType.Adjustment)
-            .Sum(x => x.Amount);
-
-        st.Payments = cycleEntries.Where(x =>
-                x.Type == LedgerEntryType.Payment ||
-                x.Type == LedgerEntryType.Refund ||
-                x.Type == LedgerEntryType.Reversal ||
-                x.Type == LedgerEntryType.Chargeback)
-            .Sum(x => x.Amount);
-        st.Fees = cycleEntries.Where(x => x.Type == LedgerEntryType.Fee).Sum(x => x.Amount);
-        st.Interest = cycleEntries.Where(x => x.Type == LedgerEntryType.Interest).Sum(x => x.Amount);
-
-        // Installments already billed into this cycle by BillingService (ledger debits dated at the
-        // cycle close). DeferredPrincipal entries are excluded from every bucket.
-        var installments = cycleEntries.Where(x => x.Type == LedgerEntryType.Installment).Sum(x => x.Amount);
-
-        st.InterestAccrued = st.Interest;
-
-        // ADR-6: delegate terminal bucket-to-totals formula to BillingService.ApplyClosingTotals.
-        // Consumer sets NewBalance to computedBalance first so both paths feed identical input.
-        var computedBalance = st.PreviousBalance + st.Purchases + st.Payments + st.Fees + st.Interest + installments;
-        st.NewBalance = computedBalance;
-        billing.ApplyClosingTotals(st);
-
-        var mp = await minPay.GetDefaultAsync(ct);
-        st.MinimumPayment = minPay.CalculateMinimum(st, mp);
-
-        await db.SaveChangesAsync(ct);
     }
 }

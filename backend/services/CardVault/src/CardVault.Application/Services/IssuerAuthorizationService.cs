@@ -8,6 +8,7 @@ using CardVault.Infrastructure.Persistence.Billing;
 using CardVault.Infrastructure.Persistence.Issuer;
 using CardVault.Infrastructure.Persistence.Switch;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace CardVault.Application.Services;
@@ -25,21 +26,35 @@ public sealed class IssuerAuthorizationService
 {
     private const string Network = "CARDVAULT";
     private const string AuthorizationMti = "0100";
+    private const string CaptureMti = "0200";
     private const string ReversalMti = "0400";
 
     private const string ApprovedCode = "00";
+    private const string NothingToReverseCode = "12";
+    private const string AboveAuthorizedCode = "13";
     private const string UnknownCardCode = "14";
     private const string NotUsableCode = "25";
 
+    private static readonly TimeSpan FollowUpLimit = TimeSpan.FromSeconds(1);
+
     private readonly CardVaultDbContext _db;
     private readonly HoldService _holds;
+    private readonly LedgerService _ledger;
+    private readonly BillingService _billing;
+    private readonly NotificationService _notifications;
     private readonly AuditService _audit;
+    private readonly ILogger<IssuerAuthorizationService> _logger;
 
-    public IssuerAuthorizationService(CardVaultDbContext db, HoldService holds, AuditService audit)
+    public IssuerAuthorizationService(CardVaultDbContext db, HoldService holds, LedgerService ledger, BillingService billing,
+        NotificationService notifications, AuditService audit, ILogger<IssuerAuthorizationService> logger)
     {
         _db = db;
         _holds = holds;
+        _ledger = ledger;
+        _billing = billing;
+        _notifications = notifications;
         _audit = audit;
+        _logger = logger;
     }
 
     public async Task<IssuerDecision> AuthorizeAsync(Guid id, IssuerAuthorizationRequest request, CancellationToken ct)
@@ -57,6 +72,7 @@ public sealed class IssuerAuthorizationService
         {
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
             if (card is not null) await _db.LockAccountAsync(card.AccountId, ct);
+            if (await _db.IssuerAuthorizationOperations.AnyAsync(x => x.OperationId == id, ct)) throw new IssuerOperationConflictException();
 
             var authorization = new IssuerAuthorizationEntity
             {
@@ -145,14 +161,17 @@ public sealed class IssuerAuthorizationService
         var accountId = await AccountOfAsync(id, ct);
         if (accountId is null) return voided;
 
-        await _db.WithAccountLockAsync(accountId.Value, () => ReleaseVoidedAsync(id, ct), ct);
+        var captured = await _db.WithAccountLockAsync(accountId.Value, () => ReleaseVoidedAsync(id, ct), ct);
+        if (captured > 0m)
+            _logger.LogError("Authorization {AuthorizationId} was voided with {CapturedAmount} already captured, which stays posted.", id, captured);
         return voided;
     }
 
-    private async Task<bool> ReleaseVoidedAsync(Guid id, CancellationToken ct)
+    /// <summary>Returns the captured amount, which a void does not give back: it should be zero.</summary>
+    private async Task<decimal> ReleaseVoidedAsync(Guid id, CancellationToken ct)
     {
         var authorization = await _db.IssuerAuthorizations.SingleAsync(x => x.Id == id, ct);
-        if (authorization.Status != IssuerAuthorizationStatus.Approved) return false;
+        if (authorization.Status != IssuerAuthorizationStatus.Approved) return 0m;
 
         var now = DateTimeOffset.UtcNow;
         var hold = await _db.AuthorizationHolds.SingleAsync(x => x.Id == authorization.HoldId, ct);
@@ -162,17 +181,16 @@ public sealed class IssuerAuthorizationService
         authorization.ResponseCode = NotUsableCode;
         authorization.VoidedOn = now;
         await _db.SaveChangesAsync(ct);
-        return true;
+        return hold.CapturedAmount;
     }
 
     /// <summary>Releases what is pending, if anything, and journals it. Returns the released amount.</summary>
     private async Task<decimal> ReleaseAsync(AuthorizationHoldEntity hold, DateTimeOffset now, CancellationToken ct)
     {
-        var rrn = NewRrn();
-        var released = hold.Status is HoldStatus.Active or HoldStatus.PartiallyCaptured
-            ? HoldService.ReleasePending(_db, hold, HoldStatus.Released, $"AUTH RELEASE {Network} MTI:{ReversalMti} STAN:{hold.Stan} RRN:{rrn}", now)
-            : 0m;
+        if (!HoldService.IsPending(hold)) return 0m;
 
+        var rrn = NewRrn();
+        var released = HoldService.ReleasePending(_db, hold, HoldStatus.Released, $"AUTH RELEASE {Network} MTI:{ReversalMti} STAN:{hold.Stan} RRN:{rrn}", now);
         AddJournal(hold.AccountId, SwitchTxnType.Reversal, ReversalMti, hold.Stan, rrn, released, "posted", now);
         await _audit.WriteAsync("holds.auth.released",
             new { accountId = hold.AccountId, holdId = hold.Id, network = Network, mti = ReversalMti, stan = hold.Stan, rrn, amount = released },
@@ -180,10 +198,164 @@ public sealed class IssuerAuthorizationService
         return released;
     }
 
+    /// <summary>
+    /// Posts part or all of an authorized purchase. The statement and the notification follow the commit
+    /// and cannot undo it.
+    /// </summary>
+    public async Task<IssuerDecision> CaptureAsync(Guid id, Guid operationId, IssuerCaptureRequest request, CancellationToken ct)
+    {
+        PostedCapture? posted = null;
+        var operation = new IssuerAuthorizationOperationEntity
+        {
+            OperationId = operationId,
+            AuthorizationId = id,
+            Type = IssuerOperationType.Capture,
+            Fingerprint = Fingerprint("capture", id.ToString(), Money(request.Amount), request.Stan),
+            Amount = request.Amount
+        };
+
+        var stored = await RunOnceAsync(operation, async (hold, cardId, now) =>
+        {
+            var refusal = RefusalOf(hold, request.Amount, now);
+            if (refusal is not null)
+            {
+                operation.ResponseCode = refusal;
+                return;
+            }
+
+            posted = await PostCaptureAsync(hold, cardId, request, now, ct);
+            operation.ResponseCode = ApprovedCode;
+        }, ct);
+
+        if (posted is not null) await FollowCaptureAsync(posted, operationId);
+        return ToDecision(stored.ResponseCode);
+    }
+
+    private static string? RefusalOf(AuthorizationHoldEntity hold, decimal amount, DateTimeOffset now)
+    {
+        if (hold.Status == HoldStatus.Captured) return AboveAuthorizedCode;
+        // The expiry runs periodically: a hold past its date is expired even if it was not swept yet.
+        if (!HoldService.IsPending(hold) || hold.ExpiresOn <= now) return NotUsableCode;
+        return amount > hold.Amount - hold.CapturedAmount ? AboveAuthorizedCode : null;
+    }
+
+    private async Task<PostedCapture> PostCaptureAsync(AuthorizationHoldEntity hold, Guid? cardId, IssuerCaptureRequest request, DateTimeOffset now, CancellationToken ct)
+    {
+        var rrn = NewRrn();
+        var entry = await _ledger.AddEntryAsync(hold.AccountId, LedgerEntryType.Clearing, request.Amount,
+            $"CLEARING {Network} MTI:{CaptureMti} STAN:{request.Stan} RRN:{rrn}", now, ct);
+        HoldService.MarkCaptured(hold, request.Amount, entry.Id, now);
+        AddJournal(hold.AccountId, SwitchTxnType.Clearing, CaptureMti, request.Stan, rrn, request.Amount, "posted", now, entry.Id);
+
+        await _audit.WriteAsync("holds.clearing.captured",
+            new { accountId = hold.AccountId, holdId = hold.Id, network = Network, mti = CaptureMti, stan = request.Stan, rrn, merchantId = hold.MerchantId, mcc = hold.MerchantCategory, amount = request.Amount },
+            null, TraceId, ct);
+        return new(hold.AccountId, cardId, request.Amount, hold.MerchantId ?? Network, now);
+    }
+
+    /// <summary>
+    /// The money is already posted: the caller may be gone, so its cancellation is ignored, and each step
+    /// has its own short limit so that the answer does not wait for a slow dependency.
+    /// </summary>
+    private async Task FollowCaptureAsync(PostedCapture capture, Guid operationId)
+    {
+        await TryAsync("Open statement recalculation", operationId, ct =>
+            _billing.RecalculateOpenStatementAsync(capture.AccountId, capture.PostedOn, ct));
+        await TryAsync("Customer notification", operationId, ct =>
+            _notifications.CreateTransactionNotificationAsync(capture.AccountId, capture.CardId, capture.Amount, "USD",
+                capture.Merchant, "issuer.capture.posted", $"issuer-{operationId:N}", ct));
+    }
+
+    private async Task TryAsync(string step, Guid operationId, Func<CancellationToken, Task> action)
+    {
+        _db.ChangeTracker.Clear();
+        using var limit = new CancellationTokenSource(FollowUpLimit);
+        try
+        {
+            await action(limit.Token);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "{Step} failed after capture {OperationId} (non-fatal).", step, operationId);
+        }
+    }
+
+    /// <summary>Releases what was not captured.</summary>
+    public async Task<IssuerReversalDecision> ReverseAsync(Guid id, Guid operationId, CancellationToken ct)
+    {
+        var operation = new IssuerAuthorizationOperationEntity
+        {
+            OperationId = operationId,
+            AuthorizationId = id,
+            Type = IssuerOperationType.Reversal,
+            Fingerprint = Fingerprint("reversal", id.ToString())
+        };
+
+        var stored = await RunOnceAsync(operation, async (hold, cardId, now) =>
+        {
+            if (hold.Status == HoldStatus.Captured)
+            {
+                operation.ResponseCode = NothingToReverseCode;
+                return;
+            }
+
+            operation.Amount = await ReleaseAsync(hold, now, ct);
+            operation.ResponseCode = ApprovedCode;
+        }, ct);
+
+        return new(ToDecision(stored.ResponseCode).Decision, stored.ResponseCode, stored.Amount);
+    }
+
+    /// <summary>
+    /// Stores the operation and runs <paramref name="apply"/> on the hold of its authorization in one
+    /// transaction. Without an approved authorization the operation is stored as declined. A repeated
+    /// operation returns what the first one stored.
+    /// </summary>
+    private async Task<IssuerAuthorizationOperationEntity> RunOnceAsync(IssuerAuthorizationOperationEntity operation, Func<AuthorizationHoldEntity, Guid?, DateTimeOffset, Task> apply, CancellationToken ct)
+    {
+        operation.ResponseCode = NotUsableCode;
+        operation.CreatedOn = DateTimeOffset.UtcNow;
+        // Read once: an authorization that appears later was not locked, so it counts as unknown.
+        var accountId = await AccountOfAsync(operation.AuthorizationId, ct);
+
+        try
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            if (accountId is not null) await _db.LockAccountAsync(accountId.Value, ct);
+            if (await _db.IssuerAuthorizations.AnyAsync(x => x.Id == operation.OperationId, ct)) throw new IssuerOperationConflictException();
+
+            _db.IssuerAuthorizationOperations.Add(operation);
+            await _db.SaveChangesAsync(ct);
+
+            if (accountId is not null)
+            {
+                var authorization = await _db.IssuerAuthorizations.AsNoTracking().SingleAsync(x => x.Id == operation.AuthorizationId, ct);
+                if (authorization.Status == IssuerAuthorizationStatus.Approved)
+                {
+                    var hold = await _db.AuthorizationHolds.SingleAsync(x => x.Id == authorization.HoldId, ct);
+                    await apply(hold, authorization.CardId, DateTimeOffset.UtcNow);
+                    await _db.SaveChangesAsync(ct);
+                }
+            }
+
+            await tx.CommitAsync(ct);
+            return operation;
+        }
+        catch (DbUpdateException ex) when (IsRepeated(ex, CardVaultDbContext.IssuerAuthorizationOperationsKey))
+        {
+            _db.ChangeTracker.Clear();
+        }
+
+        var stored = await _db.IssuerAuthorizationOperations.AsNoTracking().SingleAsync(x => x.OperationId == operation.OperationId, ct);
+        return stored.Fingerprint == operation.Fingerprint ? stored : throw new IssuerOperationConflictException();
+    }
+
+    private sealed record PostedCapture(Guid AccountId, Guid? CardId, decimal Amount, string Merchant, DateTimeOffset PostedOn);
+
     private Task<Guid?> AccountOfAsync(Guid id, CancellationToken ct)
         => _db.IssuerAuthorizations.AsNoTracking().Where(x => x.Id == id).Select(x => x.AccountId).FirstOrDefaultAsync(ct);
 
-    private void AddJournal(Guid accountId, SwitchTxnType type, string mti, string stan, string rrn, decimal amount, string status, DateTimeOffset now)
+    private void AddJournal(Guid accountId, SwitchTxnType type, string mti, string stan, string rrn, decimal amount, string status, DateTimeOffset now, Guid? ledgerEntryId = null)
         => _db.TxnJournal.Add(new TxnJournalEntity
         {
             Id = Guid.NewGuid(),
@@ -195,6 +367,7 @@ public sealed class IssuerAuthorizationService
             AccountId = accountId,
             Amount = amount,
             Status = status,
+            LedgerEntryId = ledgerEntryId,
             PostedOn = now,
             CreatedOn = now
         });

@@ -1,4 +1,3 @@
-using CardVault.Infrastructure.Messaging.Consumers;
 using CardVault.Application.Services;
 using CardVault.Domain;
 using CardVault.Infrastructure.Persistence;
@@ -7,13 +6,12 @@ using CardVault.Infrastructure.Persistence.Issuer;
 using CardVault.Tests.Infrastructure;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using System.Reflection;
 
 namespace CardVault.Tests.Billing;
 
 /// <summary>
 /// SEC-8 / ADR-6 — Characterization tests that pin the exact totals formula for
-/// statement generation AND the SwitchTxnConsumer open-statement recalculation path,
+/// statement generation AND the open-statement recalculation path,
 /// BEFORE any refactor.
 ///
 /// Scenario (from spec): PreviousBalance=100, Purchases=200, Payments=-50, Fees=10, Interest=5
@@ -88,18 +86,16 @@ public sealed class StatementTotalsCharacterizationTests : IDisposable
             "NewBalance is set equal to TotalPaymentDue by the closing formula");
     }
 
-    // ── Task 6.1 — Characterization: SwitchTxnConsumer UpdateOpenStatementAsync ─
+    // ── Task 6.1 — Characterization: open statement recalculation ─
 
     /// <summary>
     /// Pins: given the same inputs via the consumer open-statement recalculation path,
     /// TotalPaymentDue == 265 and NewBalance == 265.
     ///
-    /// UpdateOpenStatementAsync is private static; invoked via reflection to characterize
-    /// current behavior without modifying production code before the refactor.
-    /// GREEN against original code; remains GREEN after ApplyClosingTotals extraction.
+    /// The switch consumer and the issuer captures share this recalculation.
     /// </summary>
-    [Fact(DisplayName = "SwitchTxnConsumer.UpdateOpenStatement produces expected totals (characterization)")]
-    public async Task SwitchTxnConsumer_UpdateOpenStatement_ProducesExpectedTotals()
+    [Fact(DisplayName = "RecalculateOpenStatementAsync produces expected totals (characterization)")]
+    public async Task RecalculateOpenStatement_ProducesExpectedTotals()
     {
         // Arrange — account + ledger entries + an open statement covering the cycle
         var accountId = await SeedCreditAccountAsync(_db);
@@ -119,8 +115,8 @@ public sealed class StatementTotalsCharacterizationTests : IDisposable
         });
         await _db.SaveChangesAsync(CancellationToken.None);
 
-        // Act — invoke private static UpdateOpenStatementAsync via reflection
-        await InvokeUpdateOpenStatementAsync(_db, _minPay, accountId, PostedInCycle, CancellationToken.None);
+        // Act
+        await BuildBillingService(_db).RecalculateOpenStatementAsync(accountId, PostedInCycle, CancellationToken.None);
 
         // Assert — reload from the same tracked context
         var st = await _db.Statements.AsNoTracking().FirstAsync(x => x.Id == statementId);
@@ -176,8 +172,7 @@ public sealed class StatementTotalsCharacterizationTests : IDisposable
             acc1, CycleStart, CycleEnd, StatementDate, dueDateOverride: null, CancellationToken.None);
 
         // Act — consumer path
-        var minPay2 = new MinimumPaymentService(db2);
-        await InvokeUpdateOpenStatementAsync(db2, minPay2, acc2, PostedInCycle, CancellationToken.None);
+        await BuildBillingService(db2).RecalculateOpenStatementAsync(acc2, PostedInCycle, CancellationToken.None);
 
         var recalculated = await db2.Statements.AsNoTracking().FirstAsync(x => x.Id == statementId2);
 
@@ -298,33 +293,5 @@ public sealed class StatementTotalsCharacterizationTests : IDisposable
         var policies = new CreditPolicyService(db);
         var audit = new AuditService(db);
         return new BillingService(db, minPay, policies, audit);
-    }
-
-    /// <summary>
-    /// Invokes private static SwitchTxnConsumer.UpdateOpenStatementAsync via reflection.
-    /// Signature (post-refactor): (CardVaultDbContext db, MinimumPaymentService minPay,
-    ///             BillingService billing, Guid accountId, DateTimeOffset postedOn, CancellationToken ct)
-    /// </summary>
-    private static async Task InvokeUpdateOpenStatementAsync(
-        CardVaultDbContext db,
-        MinimumPaymentService minPay,
-        Guid accountId,
-        DateTimeOffset postedOn,
-        CancellationToken ct)
-    {
-        var billingService = BuildBillingService(db);
-
-        var method = typeof(SwitchTxnConsumer).GetMethod(
-            "UpdateOpenStatementAsync",
-            BindingFlags.NonPublic | BindingFlags.Static,
-            binder: null,
-            types: [typeof(CardVaultDbContext), typeof(MinimumPaymentService), typeof(BillingService), typeof(Guid), typeof(DateTimeOffset), typeof(CancellationToken)],
-            modifiers: null);
-
-        method.Should().NotBeNull(
-            "SwitchTxnConsumer must have a private static UpdateOpenStatementAsync(db, minPay, billing, accountId, postedOn, ct) method");
-
-        var task = (Task)method!.Invoke(null, [db, minPay, billingService, accountId, postedOn, ct])!;
-        await task;
     }
 }

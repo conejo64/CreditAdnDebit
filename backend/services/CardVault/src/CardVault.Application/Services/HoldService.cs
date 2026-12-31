@@ -174,45 +174,33 @@ public sealed class HoldService
 
     public async Task<AuthorizationHoldEntity?> CaptureAsync(Guid accountId, string network, string mti, string stan, string rrn, string? ode90, decimal amount, DateTimeOffset postedOn, CancellationToken ct)
     {
-        // Match hold by STAN/RRN (demo) or ODE90 if provided
-        var hold = await _db.AuthorizationHolds.FirstOrDefaultAsync(x =>
-            x.AccountId == accountId && x.Network == network &&
-            ((x.Stan == stan && x.Rrn == rrn) || (ode90 != null && x.OriginalDataElements90 == ode90)), ct);
-
-        if (hold is null) return null;
-        if (hold.Status != HoldStatus.Active && hold.Status != HoldStatus.PartiallyCaptured) return hold;
-
-        // Post clearing purchase as PURCHASE or CLEARING (we'll use Clearing)
-        var captureLedgerId = Guid.NewGuid();
-        _db.LedgerEntries.Add(new LedgerEntryEntity
+        var (hold, captured) = await _db.WithAccountLockAsync(accountId, async () =>
         {
-            Id = captureLedgerId,
-            AccountId = accountId,
-            Type = LedgerEntryType.Clearing,
-            Amount = Math.Abs(amount),
-            Description = $"CLEARING {network} MTI:{mti} STAN:{stan} RRN:{rrn}",
-            PostedOn = postedOn,
-            StatementId = null
-        });
+            var hold = await FindHoldAsync(accountId, network, stan, rrn, ode90, ct);
+            if (hold is null || !IsPending(hold)) return (hold, false);
 
-        hold.CapturedAmount += Math.Abs(amount);
-        if (hold.CapturedAmount >= hold.Amount)
-        {
-            hold.Status = HoldStatus.Captured;
-            hold.CapturedOn = postedOn;
-            hold.CaptureLedgerEntryId = captureLedgerId;
-        }
-        else
-        {
-            hold.Status = HoldStatus.PartiallyCaptured;
-            hold.CapturedOn = postedOn;
-            hold.CaptureLedgerEntryId = captureLedgerId;
-        }
+            // Post clearing purchase as PURCHASE or CLEARING (we'll use Clearing)
+            var captureLedgerId = Guid.NewGuid();
+            _db.LedgerEntries.Add(new LedgerEntryEntity
+            {
+                Id = captureLedgerId,
+                AccountId = accountId,
+                Type = LedgerEntryType.Clearing,
+                Amount = Math.Abs(amount),
+                Description = $"CLEARING {network} MTI:{mti} STAN:{stan} RRN:{rrn}",
+                PostedOn = postedOn,
+                StatementId = null
+            });
 
-        await _db.SaveChangesAsync(ct);
+            MarkCaptured(hold, Math.Abs(amount), captureLedgerId, postedOn);
+            await _db.SaveChangesAsync(ct);
+            return (hold, true);
+        }, ct);
+
+        if (!captured) return hold;
 
         await _audit.WriteAsync("holds.clearing.captured",
-            new { accountId, network, mti, stan, rrn, ode90, merchantId = hold.MerchantId, mcc = hold.MerchantCategory, amount },
+            new { accountId, network, mti, stan, rrn, ode90, merchantId = hold!.MerchantId, mcc = hold.MerchantCategory, amount },
             correlationId: null,
             traceId: System.Diagnostics.Activity.Current?.TraceId.ToString(),
             ct: ct);
@@ -222,23 +210,43 @@ public sealed class HoldService
 
     public async Task<AuthorizationHoldEntity?> ReleaseAsync(Guid accountId, string network, string mti, string stan, string rrn, string? ode90, DateTimeOffset postedOn, CancellationToken ct)
     {
-        var hold = await _db.AuthorizationHolds.FirstOrDefaultAsync(x =>
-            x.AccountId == accountId && x.Network == network &&
-            ((x.Stan == stan && x.Rrn == rrn) || (ode90 != null && x.OriginalDataElements90 == ode90)), ct);
+        var (hold, released) = await _db.WithAccountLockAsync(accountId, async () =>
+        {
+            var hold = await FindHoldAsync(accountId, network, stan, rrn, ode90, ct);
+            if (hold is null || !IsPending(hold)) return (hold, false);
 
-        if (hold is null) return null;
-        if (hold.Status != HoldStatus.Active && hold.Status != HoldStatus.PartiallyCaptured) return hold;
+            ReleasePending(_db, hold, HoldStatus.Released, $"AUTH RELEASE {network} MTI:{mti} STAN:{stan} RRN:{rrn}", postedOn);
+            await _db.SaveChangesAsync(ct);
+            return (hold, true);
+        }, ct);
 
-        ReleasePending(_db, hold, HoldStatus.Released, $"AUTH RELEASE {network} MTI:{mti} STAN:{stan} RRN:{rrn}", postedOn);
-        await _db.SaveChangesAsync(ct);
+        if (!released) return hold;
 
         await _audit.WriteAsync("holds.auth.released",
-            new { accountId, network, mti, stan, rrn, ode90, amount = hold.Amount },
+            new { accountId, network, mti, stan, rrn, ode90, amount = hold!.Amount },
             correlationId: null,
             traceId: System.Diagnostics.Activity.Current?.TraceId.ToString(),
             ct: ct);
 
         return hold;
+    }
+
+    // Match hold by STAN/RRN (demo) or ODE90 if provided
+    private Task<AuthorizationHoldEntity?> FindHoldAsync(Guid accountId, string network, string stan, string rrn, string? ode90, CancellationToken ct)
+        => _db.AuthorizationHolds.FirstOrDefaultAsync(x =>
+            x.AccountId == accountId && x.Network == network &&
+            ((x.Stan == stan && x.Rrn == rrn) || (ode90 != null && x.OriginalDataElements90 == ode90)), ct);
+
+    internal static bool IsPending(AuthorizationHoldEntity hold)
+        => hold.Status is HoldStatus.Active or HoldStatus.PartiallyCaptured;
+
+    /// <summary>Adds a posted capture to the hold, which closes once nothing is pending. The caller saves.</summary>
+    internal static void MarkCaptured(AuthorizationHoldEntity hold, decimal amount, Guid ledgerEntryId, DateTimeOffset capturedOn)
+    {
+        hold.CapturedAmount += amount;
+        hold.Status = hold.CapturedAmount >= hold.Amount ? HoldStatus.Captured : HoldStatus.PartiallyCaptured;
+        hold.CapturedOn = capturedOn;
+        hold.CaptureLedgerEntryId = ledgerEntryId;
     }
 
     /// <summary>

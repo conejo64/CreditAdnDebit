@@ -20,9 +20,9 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 3. CardVault: capture, reverse and expiry
 
-- [ ] 3.1 Account lock in expiry and in the existing capture and release, one transaction per account, with race tests
-- [ ] 3.2 Capture: partial, above the pending amount, inactive or past expiry, repeated; accounting, statement and notification
-- [ ] 3.3 Reversal: full, after partial capture, after full capture, after expiry, repeated
+- [x] 3.1 Account lock in expiry and in the existing capture and release, one transaction per account, with race tests
+- [x] 3.2 Capture: partial, above the pending amount, inactive or past expiry, repeated; accounting, statement and notification
+- [x] 3.3 Reversal: full, after partial capture, after full capture, after expiry, repeated
 
 ## 4. CardVault: internal API and credential
 
