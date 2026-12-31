@@ -163,7 +163,7 @@ Sum of `recordsAffected` across all batches must equal the total vault entries t
 
 If the rotation must be reverted:
 
-1. **Revert the active key config** — set `Vault:ActiveKeyId` back to the old key ID in configuration and redeploy (or call `POST /api/vault/rotate-active-key?keyId=k1` if the old key is still in `Vault:Keys`).
+1. **Rotate back to the old key** — call `POST /api/vault/rotate-active-key?keyId=k1`. The old key must still be in `Vault:Keys`; if it is not, add it and redeploy first. Changing `Vault:ActiveKeyId` does **not** roll back: it is only read on the first start, and the stored key wins afterwards.
 2. **Re-encrypt back** — run `POST /api/vault/reencrypt?take=500` until `updatedCount=0` to migrate entries re-encrypted under the new key back to the old key.
 3. **Confirm** via `GET /health/vault` that `activeKeyId` reverts and `lastReencryptStatus=noop`.
 
@@ -177,8 +177,33 @@ If the rotation must be reverted:
 |---------|-------|------------|
 | `429 Too Many Requests` on rotation | `vault_admin_ops` PermitLimit exhausted | Wait for the window to reset, or apply the env-var override from Section 3. |
 | `400 Bad Request` with `Unknown KeyId` on rotation | The key id is mistyped or not in `Vault:Keys` | Nothing changed. Configure the key, redeploy, and rotate again. |
+| CardVault does not start: `Unknown KeyId: <id>` | On a new database, `Vault:ActiveKeyId` names a key that is not in `Vault:Keys`, or is not set and defaults to `k1` | Correct the configuration and start again; nothing was stored. |
+| CardVault does not start: `Unknown KeyId: <id>`, and the configuration is correct | The key stored in `VaultSettings` is not in `Vault:Keys`. Versions before this fix stored `k1` on the first start, whatever the configuration said | Follow section 9. |
 | `403 Forbidden` | Caller does not have `CanRotateVaultKeys` | Re-authenticate with an Admin account or add `vault:rotate-keys` perm claim. |
 | Audit row missing after rotation | `EfOutboxPublisher` not running or Kafka unreachable | Check hosted service logs; outbox row is durable — it will be delivered when connectivity is restored. |
 | `InvalidOperationException` on startup: "vault_admin_ops is not registered" | `Program.cs` missing the `AddPolicy("vault_admin_ops")` call | Check `Program.cs` rate-limiter registration block; ensure the policy is added. |
 | `updatedCount` never reaches 0 | New entries created under the old key after rotation | Confirm `activeKeyId` changed successfully and the `VaultStartupInitializer` applied it at startup. |
 | Base64-like string in audit payload | Bug in payload serialization | Check `TokenVaultService.RotateActiveKeyAsync` — only `keyId` (opaque string) should appear, not the key bytes. |
+
+---
+
+## 9. Recovery: the Stored Active Key Is Not Configured
+
+Stop every CardVault instance and count what is encrypted under the stored key:
+
+```sql
+SELECT "ActiveKeyId" FROM "VaultSettings";
+
+SELECT
+  (SELECT COUNT(*) FROM "TokenVault" WHERE "KeyId" = '<stored-key>') AS cards,
+  (SELECT COUNT(*) FROM "CustomerNotificationDeliveries" WHERE "DestinationKeyId" = '<stored-key>') AS notifications;
+```
+
+- **Any count above zero:** add that key back to `Vault:Keys` and start again. Without it, that data cannot be read.
+- **Both counts at zero:** store a configured key, then start again:
+
+  ```sql
+  UPDATE "VaultSettings" SET "ActiveKeyId" = '<configured-key>', "UpdatedOn" = now();
+  ```
+
+  This does not go through the audited rotation endpoint. Record who made the change, when, and why.

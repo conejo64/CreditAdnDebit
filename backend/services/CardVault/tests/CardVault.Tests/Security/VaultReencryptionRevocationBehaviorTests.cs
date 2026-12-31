@@ -47,7 +47,7 @@ public sealed class VaultReencryptionRevocationBehaviorTests
         };
         var crypto = new VaultCrypto(vaultOpt);
         var bus = new NullEventBus();
-        var settings = new VaultSettingsStore(db);
+        var settings = new VaultSettingsStore(db, crypto);
         var pciOpt = new PciOptions();
         var pciAudit = new PciAuditPublisher(bus);
 
