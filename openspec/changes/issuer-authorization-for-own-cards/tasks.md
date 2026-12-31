@@ -12,11 +12,11 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 2. CardVault: authorize and void
 
-- [ ] 2.1 Chain setup: CI trigger for chain branches
-- [ ] 2.2 Migration: `IssuerAuthorizations` and `IssuerAuthorizationOperations`
-- [ ] 2.3 Authorize: token and BIN, existing rules, over-limit record, hold, journal and result in one transaction; identity by operation id, not STAN/RRN
-- [ ] 2.4 Idempotency: repeated, concurrent, declined and reused ids
-- [ ] 2.5 Void: after approval, before arrival, and both at once
+- [x] 2.1 Chain setup: CI trigger for chain branches
+- [x] 2.2 Migration: `IssuerAuthorizations` and `IssuerAuthorizationOperations`
+- [x] 2.3 Authorize: token and BIN, existing rules, over-limit record, hold, journal and result in one transaction; identity by operation id, not STAN/RRN
+- [x] 2.4 Idempotency: repeated, concurrent, declined and reused ids
+- [x] 2.5 Void: after approval, before arrival, and both at once
 
 ## 3. CardVault: capture, reverse and expiry
 

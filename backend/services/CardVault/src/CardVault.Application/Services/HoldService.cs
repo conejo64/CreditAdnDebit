@@ -43,23 +43,17 @@ public sealed class HoldService
     /// </summary>
     public async Task<AuthorizationHoldEntity> AuthorizeAsync(Guid accountId, Guid? cardId, string network, string mti, string stan, string rrn, string? ode90, string? merchantId, string? mcc, string? countryCode, string? pinBlock, decimal amount, DateTimeOffset postedOn, CancellationToken ct)
     {
-        var risk = _sp.GetRequiredService<RiskDecisionService>();
-        var available = _sp.GetRequiredService<AvailableCreditService>();
+        // Committing on a decline writes nothing; it only releases the account lock before the
+        // decline is published and audited outside the transaction.
+        var outcome = await _db.WithAccountLockAsync(accountId, async () =>
+        {
+            var existing = await _db.AuthorizationHolds.FirstOrDefaultAsync(x =>
+                x.AccountId == accountId && x.Network == network && x.Stan == stan && x.Rrn == rrn, ct);
 
-        AuthorizationOutcome outcome;
-        if (_db.Database.IsRelational() && _db.Database.CurrentTransaction is null)
-        {
-            await using var tx = await _db.Database.BeginTransactionAsync(ct);
-            await LockAccountRowAsync(accountId, ct);
-            outcome = await DecideAndPlaceHoldAsync(risk, available, accountId, cardId, network, mti, stan, rrn, ode90, merchantId, mcc, countryCode, pinBlock, amount, postedOn, ct);
-            // Committing on a decline writes nothing; it only releases the account lock before the
-            // decline is published and audited outside the transaction.
-            await tx.CommitAsync(ct);
-        }
-        else
-        {
-            outcome = await DecideAndPlaceHoldAsync(risk, available, accountId, cardId, network, mti, stan, rrn, ode90, merchantId, mcc, countryCode, pinBlock, amount, postedOn, ct);
-        }
+            return existing is not null
+                ? new AuthorizationOutcome(true, new(true, "REPLAY"), existing, null)
+                : await DecideAndPlaceHoldAsync(accountId, cardId, network, mti, stan, rrn, ode90, merchantId, mcc, countryCode, pinBlock, amount, postedOn, ct);
+        }, ct);
 
         if (outcome.IsReplay) return outcome.Hold!;
 
@@ -87,46 +81,42 @@ public sealed class HoldService
             throw new InvalidOperationException($"AUTH_DECLINED:{decision.Reason}");
         }
 
+        await RecordApprovalAsync(outcome, mti, amount, ct);
+        return outcome.Hold!;
+    }
+
+    /// <summary>What follows every approved hold: its audit event and, when it used the buffer, the over-limit record.</summary>
+    internal async Task RecordApprovalAsync(AuthorizationOutcome outcome, string mti, decimal amount, CancellationToken ct)
+    {
         var hold = outcome.Hold!;
 
         await _audit.WriteAsync("holds.auth.approved",
-            new { accountId, network, mti, stan, rrn, ode90, merchantId = hold.MerchantId, mcc = hold.MerchantCategory, amount },
+            new { accountId = hold.AccountId, network = hold.Network, mti, stan = hold.Stan, rrn = hold.Rrn, ode90 = hold.OriginalDataElements90, merchantId = hold.MerchantId, mcc = hold.MerchantCategory, amount },
             correlationId: null,
             traceId: System.Diagnostics.Activity.Current?.TraceId.ToString(),
             ct: ct);
 
-        if (decision.Reason == "OVERLIMIT_ALLOWED" && outcome.AvailableBefore is not null)
+        if (outcome.Decision.Reason == "OVERLIMIT_ALLOWED" && outcome.AvailableBefore is not null)
         {
             var limits = _sp.GetRequiredService<CreditLimitManagementService>();
-            await limits.RecordOverlimitAsync(accountId, hold.Id, Math.Abs(amount), outcome.AvailableBefore.AvailableCredit, ct);
+            await limits.RecordOverlimitAsync(hold.AccountId, hold.Id, Math.Abs(amount), outcome.AvailableBefore.AvailableCredit, ct);
         }
-
-        return hold;
     }
 
-    private sealed record AuthorizationOutcome(
+    internal sealed record AuthorizationOutcome(
         bool IsReplay,
         RiskDecisionService.RiskDecision Decision,
         AuthorizationHoldEntity? Hold,
         AvailableCreditService.AvailableCreditResult? AvailableBefore);
 
     /// <summary>
-    /// Serializes authorizations per account: blocks until any other transaction holding this
-    /// account row commits or rolls back. Relational providers only.
+    /// The critical section: risk decision over the current available credit, and hold placement.
+    /// The caller holds the account lock and decides what a repeated request is.
     /// </summary>
-    private Task LockAccountRowAsync(Guid accountId, CancellationToken ct)
-        => _db.Database.ExecuteSqlAsync($"SELECT 1 FROM \"Accounts\" WHERE \"Id\" = {accountId} FOR UPDATE", ct);
-
-    /// <summary>
-    /// The critical section: idempotency lookup, risk decision over the current available credit,
-    /// and hold placement. Runs under the account row lock on relational providers.
-    /// </summary>
-    private async Task<AuthorizationOutcome> DecideAndPlaceHoldAsync(RiskDecisionService risk, AvailableCreditService available, Guid accountId, Guid? cardId, string network, string mti, string stan, string rrn, string? ode90, string? merchantId, string? mcc, string? countryCode, string? pinBlock, decimal amount, DateTimeOffset postedOn, CancellationToken ct)
+    internal async Task<AuthorizationOutcome> DecideAndPlaceHoldAsync(Guid accountId, Guid? cardId, string network, string mti, string stan, string rrn, string? ode90, string? merchantId, string? mcc, string? countryCode, string? pinBlock, decimal amount, DateTimeOffset postedOn, CancellationToken ct)
     {
-        var existing = await _db.AuthorizationHolds.FirstOrDefaultAsync(x =>
-            x.AccountId == accountId && x.Network == network && x.Stan == stan && x.Rrn == rrn, ct);
-
-        if (existing is not null) return new(true, new(true, "REPLAY"), existing, null);
+        var risk = _sp.GetRequiredService<RiskDecisionService>();
+        var available = _sp.GetRequiredService<AvailableCreditService>();
 
         // v44 - risk decision (card/account state / MCC / available credit / policy / PIN)
         var decision = await risk.DecideAuthAsync(accountId, cardId, Math.Abs(amount), mcc, countryCode, pinBlock, ct);
@@ -239,22 +229,7 @@ public sealed class HoldService
         if (hold is null) return null;
         if (hold.Status != HoldStatus.Active && hold.Status != HoldStatus.PartiallyCaptured) return hold;
 
-        // Release the remaining pending amount. The hold is a shadow item, so the release is a
-        // negative AuthorizationHold shadow entry (excluded from the posted balance), never a Reversal.
-        _db.LedgerEntries.Add(new LedgerEntryEntity
-        {
-            Id = Guid.NewGuid(),
-            AccountId = accountId,
-            Type = LedgerEntryType.AuthorizationHold,
-            Amount = -Math.Abs(hold.Amount - hold.CapturedAmount),
-            Description = $"AUTH RELEASE {network} MTI:{mti} STAN:{stan} RRN:{rrn}",
-            PostedOn = postedOn,
-            StatementId = null
-        });
-
-        hold.Status = HoldStatus.Released;
-        hold.ReleasedOn = postedOn;
-
+        ReleasePending(_db, hold, HoldStatus.Released, $"AUTH RELEASE {network} MTI:{mti} STAN:{stan} RRN:{rrn}", postedOn);
         await _db.SaveChangesAsync(ct);
 
         await _audit.WriteAsync("holds.auth.released",
@@ -265,5 +240,28 @@ public sealed class HoldService
 
         return hold;
     }
-}
 
+    /// <summary>
+    /// Gives back what the hold has not captured and returns that amount. The hold is a shadow item,
+    /// so the release is a negative AuthorizationHold shadow entry (excluded from the posted balance),
+    /// never a Reversal. The caller saves.
+    /// </summary>
+    internal static decimal ReleasePending(CardVaultDbContext db, AuthorizationHoldEntity hold, HoldStatus status, string description, DateTimeOffset releasedOn)
+    {
+        var pending = Math.Abs(hold.Amount - hold.CapturedAmount);
+        db.LedgerEntries.Add(new LedgerEntryEntity
+        {
+            Id = Guid.NewGuid(),
+            AccountId = hold.AccountId,
+            Type = LedgerEntryType.AuthorizationHold,
+            Amount = -pending,
+            Description = description,
+            PostedOn = releasedOn,
+            StatementId = null
+        });
+
+        hold.Status = status;
+        hold.ReleasedOn = releasedOn;
+        return pending;
+    }
+}

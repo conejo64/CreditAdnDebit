@@ -20,6 +20,10 @@ namespace CardVault.Infrastructure.Persistence;
 
 public sealed class CardVaultDbContext : DbContext
 {
+    /// <summary>Only a violation of these keys means that an issuer operation is repeated.</summary>
+    public const string IssuerAuthorizationsKey = "PK_IssuerAuthorizations";
+    public const string IssuerAuthorizationOperationsKey = "PK_IssuerAuthorizationOperations";
+
     public CardVaultDbContext(DbContextOptions<CardVaultDbContext> options) : base(options) { }
 
     public DbSet<OutboxMessageEntity> OutboxMessages => Set<OutboxMessageEntity>();
@@ -35,6 +39,8 @@ public sealed class CardVaultDbContext : DbContext
     public DbSet<CardAccountEntity> Accounts => Set<CardAccountEntity>();
     public DbSet<CardVault.Infrastructure.Persistence.Billing.AuthorizationHoldEntity> AuthorizationHolds => Set<CardVault.Infrastructure.Persistence.Billing.AuthorizationHoldEntity>();
     public DbSet<CardEntity> Cards => Set<CardEntity>();
+    public DbSet<IssuerAuthorizationEntity> IssuerAuthorizations => Set<IssuerAuthorizationEntity>();
+    public DbSet<IssuerAuthorizationOperationEntity> IssuerAuthorizationOperations => Set<IssuerAuthorizationOperationEntity>();
     public DbSet<CardStatusHistoryEntity> CardStatusHistory => Set<CardStatusHistoryEntity>();
 
     // v31 - Billing/Ledger
@@ -204,6 +210,24 @@ public sealed class CardVaultDbContext : DbContext
             b.Property(x => x.Reason).HasMaxLength(120).IsRequired();
             b.HasOne(x => x.Card).WithMany(x => x.History).HasForeignKey(x => x.CardId);
             b.HasIndex(x => x.ChangedOn);
+        });
+
+        modelBuilder.Entity<IssuerAuthorizationEntity>(b =>
+        {
+            b.ToTable("IssuerAuthorizations");
+            b.HasKey(x => x.Id).HasName(IssuerAuthorizationsKey);
+            b.Property(x => x.Id).ValueGeneratedNever();
+            b.HasOne<CardAccountEntity>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<CardEntity>().WithMany().HasForeignKey(x => x.CardId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AuthorizationHoldEntity>().WithMany().HasForeignKey(x => x.HoldId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<IssuerAuthorizationOperationEntity>(b =>
+        {
+            b.ToTable("IssuerAuthorizationOperations");
+            b.HasKey(x => x.OperationId).HasName(IssuerAuthorizationOperationsKey);
+            b.Property(x => x.OperationId).ValueGeneratedNever();
+            b.HasIndex(x => x.AuthorizationId);
         });
 
         // v31 - Billing/Ledger entities

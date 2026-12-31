@@ -41,12 +41,25 @@ public sealed class CleanDatabaseMigrateTest
         var historyRows = await db.Database
             .SqlQueryRaw<string>("SELECT \"MigrationId\" AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .ToListAsync();
-        historyRows.Should().ContainSingle("the chain is a single baseline migration")
-            .Which.Should().Be(MigrationBaselineAdoption.BaselineMigrationId);
+        historyRows.Should().BeEquivalentTo(pending);
 
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty(
-            "the model snapshot matches the model: no migration is pending after the baseline");
+            "the model snapshot matches the model: no migration is pending after the chain");
 
         (await db.Customers.AsNoTracking().CountAsync()).Should().Be(0, "the schema exists and is empty");
+    }
+
+    [Fact(DisplayName = "A database at the baseline receives the later migrations")]
+    public async Task Migrate_from_the_baseline_succeeds()
+    {
+        var options = await _fixture.CreateOptionsAsync();
+        await using var db = new CardVaultDbContext(options);
+        await db.Database.MigrateAsync(MigrationBaselineAdoption.BaselineMigrationId);
+
+        await db.Database.MigrateAsync();
+
+        (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
+        (await db.IssuerAuthorizations.AnyAsync()).Should().BeFalse("the new tables exist and are empty");
+        (await db.IssuerAuthorizationOperations.AnyAsync()).Should().BeFalse();
     }
 }

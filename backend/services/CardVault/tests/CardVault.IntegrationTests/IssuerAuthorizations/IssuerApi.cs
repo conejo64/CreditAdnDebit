@@ -1,0 +1,164 @@
+using System.Security.Cryptography;
+using BuildingBlocks.Outbox;
+using BuildingBlocks.Security;
+using CardVault.Application.Services;
+using CardVault.Domain;
+using CardVault.Infrastructure.Identity.Auth;
+using CardVault.Infrastructure.Persistence;
+using CardVault.Infrastructure.Persistence.Billing;
+using CardVault.Infrastructure.Persistence.Issuer;
+using CardVault.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace CardVault.IntegrationTests.IssuerAuthorizations;
+
+/// <summary>
+/// The real CardVault host on a fresh PostgreSQL database, one per test class. Identity stays in
+/// memory (it is SQL Server in production), background workers are removed and Kafka is a stub.
+/// Keys are generated for the run. Every test seeds its own account.
+/// </summary>
+public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
+{
+    public const string Bin = "451234";
+
+    private Factory _factory = null!;
+    private string _connectionString = null!;
+
+    public StubEventBus Bus { get; } = new();
+
+    public async Task InitializeAsync()
+    {
+        _connectionString = await postgres.CreateDatabaseAsync();
+        _factory = new Factory(_connectionString, Bus);
+        _ = _factory.Services;
+    }
+
+    public async Task DisposeAsync() => await _factory.DisposeAsync();
+
+    public CardVaultDbContext OpenDb() =>
+        new(new DbContextOptionsBuilder<CardVaultDbContext>().UseNpgsql(_connectionString).Options);
+
+    /// <summary>Runs one call as a request does: with its own scope, context and connection.</summary>
+    public async Task<T> CallAsync<TService, T>(Func<TService, Task<T>> call) where TService : notnull
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        return await call(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    public async Task<SeededCard> SeedCardAsync(decimal creditLimit = 100m, Action<CardEntity>? customize = null, CreditPolicyEntity? policy = null)
+    {
+        await using var db = OpenDb();
+        var unique = Guid.NewGuid().ToString("N");
+        var product = $"P{unique[..12]}";
+        if (policy is not null)
+        {
+            policy.ProductCode = product;
+            db.CreditPolicies.Add(policy);
+        }
+
+        var customer = new CustomerEntity
+        {
+            Id = Guid.NewGuid(), CustomerNumber = $"C{unique[..10]}", FullName = "Issuer Test Customer",
+            DocumentId = $"D{unique[..12]}", Email = "issuer@test.com", Phone = "+593999000099", CreatedOn = DateTimeOffset.UtcNow
+        };
+        var account = new CardAccountEntity
+        {
+            Id = Guid.NewGuid(), CustomerId = customer.Id, AccountNumber = $"A{unique[..12]}", AccountType = AccountType.Credit,
+            ProductCode = product, CreditLimit = creditLimit, AvailableLimit = creditLimit
+        };
+        var card = new CardEntity
+        {
+            Id = Guid.NewGuid(), AccountId = account.Id, Bin = Bin, PanToken = $"tok_{unique[..24]}", MaskedPan = "451234******0000",
+            Last4 = "0000", ExpiryYyMm = "4912", Status = CardStatus.Active
+        };
+        customize?.Invoke(card);
+        db.AddRange(customer, account, card);
+        await db.SaveChangesAsync();
+        return new SeededCard(account.Id, card.Id, card.PanToken, product);
+    }
+
+    /// <summary>Takes the account row lock from outside, as another operation in progress would.</summary>
+    public async Task<OpenTransaction> LockAccountAsync(Guid accountId)
+    {
+        var open = await BeginAsync();
+        await open.Db.Database.ExecuteSqlAsync($"SELECT 1 FROM \"Accounts\" WHERE \"Id\" = {accountId} FOR UPDATE");
+        return open;
+    }
+
+    public async Task<OpenTransaction> BeginAsync()
+    {
+        var db = OpenDb();
+        return new OpenTransaction(db, await db.Database.BeginTransactionAsync());
+    }
+
+    /// <summary>Waits until <paramref name="count"/> sessions of this database wait for a lock, so a race is set up and not guessed.</summary>
+    public async Task WaitForBlockedAsync(int count, params Task[] operations)
+    {
+        await using var db = OpenDb();
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var blocked = await db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").SingleAsync();
+            if (blocked >= count) return;
+            if (operations.Any(x => x.IsCompleted)) break;
+            await Task.Delay(50);
+        }
+
+        Assert.Fail($"Expected {count} operation(s) waiting for a lock.");
+    }
+
+    public sealed record SeededCard(Guid AccountId, Guid CardId, string Token, string ProductCode);
+
+    public sealed class OpenTransaction(CardVaultDbContext db, IDbContextTransaction transaction) : IAsyncDisposable
+    {
+        public CardVaultDbContext Db => db;
+
+        public Task CommitAsync() => transaction.CommitAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.DisposeAsync();
+            await db.DisposeAsync();
+        }
+    }
+
+    public sealed class StubEventBus : IEventBus
+    {
+        /// <summary>When set, publications never finish, as with a broker that does not answer.</summary>
+        public bool Hangs { get; set; }
+
+        public Task PublishAsync(string topic, string key, string payloadJson, CancellationToken ct)
+            => Hangs ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
+    }
+
+    private sealed class Factory(string connectionString, IEventBus bus) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            var jwt = EcdsaKeyMaterial.GenerateKeyPair();
+            builder.UseEnvironment("Development");
+            builder.UseSetting("OpenTelemetry:ConsoleExporter", "false");
+            builder.UseSetting("Jwt:PrivateKeyPem", jwt.PrivateKeyPem);
+            builder.UseSetting("Vault:ActiveKeyId", "it");
+            builder.UseSetting("Vault:Keys:it", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+            builder.UseSetting("ConnectionStrings:Postgres", connectionString);
+            builder.UseSetting("ConnectionStrings:SqlServerIdentity", "Server=unused");
+
+            builder.ConfigureTestServices(services =>
+            {
+                foreach (var hosted in services.Where(x => x.ServiceType == typeof(IHostedService)).ToList()) services.Remove(hosted);
+                foreach (var identity in services.Where(x => x.ServiceType == typeof(DbContextOptions<IdentityAppDbContext>)).ToList()) services.Remove(identity);
+
+                services.AddSingleton(new DbContextOptionsBuilder<IdentityAppDbContext>()
+                    .UseInMemoryDatabase($"identity-{Guid.NewGuid():N}").Options);
+                services.AddSingleton(bus);
+            });
+        }
+    }
+}

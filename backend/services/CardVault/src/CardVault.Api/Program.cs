@@ -82,6 +82,7 @@ builder.Services.AddScoped<FeeService>();
 builder.Services.AddScoped<DisputeService>();
 builder.Services.AddScoped<HoldService>();
 builder.Services.AddScoped<HoldMaintenanceService>();
+builder.Services.AddScoped<IssuerAuthorizationService>();
 builder.Services.AddScoped<AvailableCreditService>();
 builder.Services.AddScoped<RiskDecisionService>();
 builder.Services.AddScoped<AuthDecisionPublisher>();
