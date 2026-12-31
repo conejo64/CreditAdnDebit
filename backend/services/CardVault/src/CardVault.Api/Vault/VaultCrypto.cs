@@ -72,6 +72,9 @@ public sealed class VaultCrypto : IContactDataEncryptor
 
     public string ActiveKeyId => _opt.ActiveKeyId;
 
+    /// <summary>Ids of the configured keys, never their material.</summary>
+    public IEnumerable<string> KeyIds => _keys.Keys;
+
     /// <summary>Throws when the key id is not configured, without changing anything.</summary>
     public void EnsureKnownKey(string keyId)
     {
