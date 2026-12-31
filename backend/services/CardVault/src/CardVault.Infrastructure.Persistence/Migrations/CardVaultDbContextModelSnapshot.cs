@@ -1630,6 +1630,88 @@ namespace CardVault.Infrastructure.Persistence.Migrations
                     b.ToTable("Customers", (string)null);
                 });
 
+            modelBuilder.Entity("CardVault.Infrastructure.Persistence.Issuer.IssuerAuthorizationEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<Guid?>("CardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("HoldId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResponseCode")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("VoidedOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_IssuerAuthorizations");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("CardId");
+
+                    b.HasIndex("HoldId");
+
+                    b.ToTable("IssuerAuthorizations", (string)null);
+                });
+
+            modelBuilder.Entity("CardVault.Infrastructure.Persistence.Issuer.IssuerAuthorizationOperationEntity", b =>
+                {
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<Guid>("AuthorizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ResponseCode")
+                        .IsRequired()
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OperationId")
+                        .HasName("PK_IssuerAuthorizationOperations");
+
+                    b.HasIndex("AuthorizationId");
+
+                    b.ToTable("IssuerAuthorizationOperations", (string)null);
+                });
+
             modelBuilder.Entity("CardVault.Infrastructure.Persistence.Loyalty.LoyaltyBalanceEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2680,6 +2762,24 @@ namespace CardVault.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Card");
+                });
+
+            modelBuilder.Entity("CardVault.Infrastructure.Persistence.Issuer.IssuerAuthorizationEntity", b =>
+                {
+                    b.HasOne("CardVault.Infrastructure.Persistence.Issuer.CardAccountEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CardVault.Infrastructure.Persistence.Issuer.CardEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CardId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CardVault.Infrastructure.Persistence.Billing.AuthorizationHoldEntity", null)
+                        .WithMany()
+                        .HasForeignKey("HoldId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("CardVault.Infrastructure.Persistence.Loyalty.LoyaltyEntryEntity", b =>
