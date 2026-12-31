@@ -26,9 +26,9 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 4. CardVault: internal API and credential
 
-- [ ] 4.1 Service token with internal audience and scope; rejected everywhere else
-- [ ] 4.2 Internal endpoints; user and open-banking tokens rejected
-- [ ] 4.3 Credential runbook: creation, rotation and revocation
+- [x] 4.1 Service token with internal audience and scope; rejected everywhere else
+- [x] 4.2 Internal endpoints; user and open-banking tokens rejected
+- [x] 4.3 Credential runbook: creation, rotation and revocation
 
 ## 5. IsoSwitch: authorize
 

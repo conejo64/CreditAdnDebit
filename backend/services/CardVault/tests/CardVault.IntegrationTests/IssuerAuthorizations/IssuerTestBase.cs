@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using CardVault.Application.Contracts;
 using CardVault.Application.Services;
 using CardVault.Domain;
@@ -82,6 +85,20 @@ public abstract class IssuerTestBase(IssuerApi api) : IClassFixture<IssuerApi>
     private sealed class Undo(Func<Task> action) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync() => await action();
+    }
+
+    /// <summary>An HTTP client with the service token of the switch.</summary>
+    protected async Task<HttpClient> SwitchClientAsync()
+    {
+        using var client = Api.CreateClient();
+        return Api.CreateClient(await TokenAsync(client, Api.ClientId, Api.Secrets[0]));
+    }
+
+    protected static async Task<string> TokenAsync(HttpClient client, string clientId, string clientSecret)
+    {
+        var response = await client.PostAsJsonAsync("/api/internal/token", new { clientId, clientSecret });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString()!;
     }
 
     protected Task<AvailableCreditService.AvailableCreditResult> CreditAsync(Guid accountId) =>

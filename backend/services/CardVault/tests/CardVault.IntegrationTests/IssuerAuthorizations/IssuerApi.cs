@@ -1,8 +1,9 @@
 using System.Collections.Concurrent;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using BuildingBlocks.Outbox;
 using BuildingBlocks.Security;
-using CardVault.Application.Services;
 using CardVault.Domain;
 using CardVault.Infrastructure.Identity.Auth;
 using CardVault.Infrastructure.Persistence;
@@ -34,16 +35,40 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
 
     public StubEventBus Bus { get; } = new();
 
-    public RecordingLogger Log { get; } = new();
+    public RecordingLogs Logs { get; } = new();
+
+    public string ClientId { get; } = $"switch-{Guid.NewGuid():N}";
+
+    /// <summary>The two accepted secrets, as during a rotation.</summary>
+    public string[] Secrets { get; } = [NewSecret(), NewSecret()];
 
     public async Task InitializeAsync()
     {
         _connectionString = await postgres.CreateDatabaseAsync();
-        _factory = new Factory(_connectionString, Bus, Log);
+        _factory = CreateHost(new()
+        {
+            ["IssuerApi:ClientId"] = ClientId,
+            ["IssuerApi:SecretHashes:0"] = Hash(Secrets[0]),
+            ["IssuerApi:SecretHashes:1"] = Hash(Secrets[1]),
+            ["Auth:RateLimits:InternalToken:PermitLimit"] = "1000"
+        }, Logs);
         _ = _factory.Services;
     }
 
     public async Task DisposeAsync() => await _factory.DisposeAsync();
+
+    public static string NewSecret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    public static string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))).ToLowerInvariant();
+
+    /// <summary>Another host on the same database, for tests of its configuration.</summary>
+    public Factory CreateHost(Dictionary<string, string> settings, RecordingLogs? logs = null) =>
+        new(_connectionString, Bus, logs ?? new RecordingLogs(), settings);
+
+    /// <summary>A client without cookies, so only the given token identifies it.</summary>
+    public HttpClient CreateClient(string? token = null) => _factory.CreateIssuerClient(token);
+
+    public IServiceProvider Services => _factory.Services;
 
     public CardVaultDbContext OpenDb() =>
         new(new DbContextOptionsBuilder<CardVaultDbContext>().UseNpgsql(_connectionString).Options);
@@ -141,20 +166,35 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
             => Hangs ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
     }
 
-    public sealed class RecordingLogger : ILogger<IssuerAuthorizationService>
+    public sealed class RecordingLogs(LogLevel minimum = LogLevel.Information) : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
 
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public void Dispose()
+        {
+        }
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => true;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= minimum;
 
         public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((level, formatter(state, exception)));
+        {
+            if (IsEnabled(level)) Entries.Enqueue((level, $"{formatter(state, exception)} {exception}"));
+        }
     }
 
-    private sealed class Factory(string connectionString, IEventBus bus, RecordingLogger log) : WebApplicationFactory<Program>
+    public sealed class Factory(string connectionString, IEventBus bus, RecordingLogs logs, Dictionary<string, string> settings) : WebApplicationFactory<Program>
     {
+        public HttpClient CreateIssuerClient(string? token = null)
+        {
+            var client = CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+            if (token is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return client;
+        }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             var jwt = EcdsaKeyMaterial.GenerateKeyPair();
@@ -165,6 +205,7 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
             builder.UseSetting("Vault:Keys:it", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             builder.UseSetting("ConnectionStrings:Postgres", connectionString);
             builder.UseSetting("ConnectionStrings:SqlServerIdentity", "Server=unused");
+            foreach (var (key, value) in settings) builder.UseSetting(key, value);
 
             builder.ConfigureTestServices(services =>
             {
@@ -174,7 +215,8 @@ public sealed class IssuerApi(PostgresFixture postgres) : IAsyncLifetime
                 services.AddSingleton(new DbContextOptionsBuilder<IdentityAppDbContext>()
                     .UseInMemoryDatabase($"identity-{Guid.NewGuid():N}").Options);
                 services.AddSingleton(bus);
-                services.AddSingleton<ILogger<IssuerAuthorizationService>>(log);
+                // Serilog replaces the factory and ignores other providers.
+                services.AddSingleton(LoggerFactory.Create(x => x.SetMinimumLevel(LogLevel.Trace).AddProvider(logs)));
             });
         }
     }

@@ -60,3 +60,22 @@ public sealed class MoneyAmountAttribute() : ValidationAttribute("The field {0} 
 {
     public override bool IsValid(object? value) => value is decimal amount && amount > 0m && decimal.Round(amount, 2) == amount;
 }
+
+/// <summary>A class, not a record, for the same reason as <see cref="IssuerAuthorizationRequest"/>.</summary>
+public sealed class InternalTokenRequest
+{
+    [Required, StringLength(256)]
+    public string ClientId { get; init; } = default!;
+
+    [Required, StringLength(256)]
+    public string ClientSecret { get; init; } = default!;
+}
+
+/// <summary>A class, not a record: it carries a token.</summary>
+public sealed class InternalTokenResponse(string accessToken, int expiresIn)
+{
+    public string AccessToken { get; } = accessToken;
+
+    /// <summary>Seconds.</summary>
+    public int ExpiresIn { get; } = expiresIn;
+}

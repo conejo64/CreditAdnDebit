@@ -90,6 +90,6 @@ public sealed class IssuerReversalTests(IssuerApi api) : IssuerTestBase(api)
 
         (await CreditAsync(card.AccountId)).Should().BeEquivalentTo(new { PostedBalance = 60m, ActiveHolds = 0m });
         await AssertConsistentAsync(card.AccountId);
-        Api.Log.Entries.Should().ContainSingle(x => x.Level == LogLevel.Error && x.Message.Contains(id.ToString()));
+        Api.Logs.Entries.Should().ContainSingle(x => x.Level == LogLevel.Error && x.Message.Contains(id.ToString()));
     }
 }
