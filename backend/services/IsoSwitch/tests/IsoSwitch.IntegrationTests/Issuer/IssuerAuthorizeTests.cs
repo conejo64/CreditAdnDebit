@@ -109,6 +109,21 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
         (await scenario.RowsAsync()).Should().Be((0, 0));
     }
 
+    [Fact(DisplayName = "Commercial mode without a rule: an own card is rejected, not a server error")]
+    public async Task Commercial_without_rule()
+    {
+        await using var scenario = await CreateAsync(fixture, withRule: false);
+        var host = scenario.Host(new()
+        {
+            ["Commercial:Mode"] = "Commercial", ["Commercial:EnableDemoSurfaces"] = "false", ["Commercial:EnableSwagger"] = "false",
+            ["Iso:ForceSimulator"] = "false"
+        });
+
+        (await host.PostAsync(Authorize, Request("t-com"), Guid.NewGuid().ToString())).Http.Should().Be(400);
+
+        (await scenario.RowsAsync()).Should().Be((0, 0));
+    }
+
     [Fact(DisplayName = "A routed BIN missing from OwnBins still needs a card token and an original")]
     public async Task Routed_but_not_listed()
     {
@@ -242,6 +257,22 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
 
         answers.Should().OnlyContain(a => a.Http == 200);
         answers.Count(a => a.Body.GetProperty("status").GetString() == "CONFIRMED").Should().BeGreaterThanOrEqualTo(1);
+        scenario.Vault.Count("authorize").Should().Be(1);
+    }
+
+    [Fact(DisplayName = "A repetition that commits while the key is being checked is a repetition, not a conflict")]
+    public async Task Duplicate_during_the_key_check()
+    {
+        await using var scenario = await CreateAsync(fixture);
+        var host = scenario.Host();
+        var other = scenario.Host();
+        var key = Guid.NewGuid().ToString();
+        host.Database.BeforeQuery = ("lower(", async () =>
+            (await other.PostAsync(Authorize, Request("t-mid"), key)).ShouldBe("CONFIRMED", "APPROVED", "00"));
+
+        (await host.PostAsync(Authorize, Request("t-mid"), key)).ShouldBe("CONFIRMED", "APPROVED", "00");
+
+        host.Database.BeforeQuery.Should().BeNull();
         scenario.Vault.Count("authorize").Should().Be(1);
     }
 
@@ -480,7 +511,7 @@ public sealed class IssuerAuthorizeTests(PostgresFixture fixture)
         scenario.Vault.Authorizations[key].Should().Be("VOIDED");
     }
 
-    [Theory(DisplayName = "A reversal or reversal advice of an issuer authorization never reaches a connector")]
+    [Theory(DisplayName = "A reversal advice of an issuer authorization is rejected")]
     [InlineData(null)]
     [InlineData("b6a7c0de-0000-4000-8000-000000000001")]
     public async Task Reversal_advice_is_rejected(string? key)

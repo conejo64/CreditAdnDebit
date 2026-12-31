@@ -1,4 +1,5 @@
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.SwitchIso8583.Connectors;
 using IsoSwitch.Infrastructure.SwitchIso8583.Iso;
@@ -32,7 +33,7 @@ public sealed class ReversalWorker : BackgroundService
 
                 var now = DateTimeOffset.UtcNow;
                 var due = await db.Transactions
-                    .Where(t => t.InDoubt && t.ReversalStatus == "PENDING" && t.ReversalAttempts < 3 && t.ReversalScheduledOn != null && t.ReversalScheduledOn <= now)
+                    .Where(t => t.ConnectorId != IssuerTransactionService.ConnectorId && t.InDoubt && t.ReversalStatus == "PENDING" && t.ReversalAttempts < 3 && t.ReversalScheduledOn != null && t.ReversalScheduledOn <= now)
                     .OrderBy(t => t.CreatedOn)
                     .Take(50)
                     .ToListAsync(stoppingToken);

@@ -138,13 +138,15 @@ public sealed class RecordingPublisher : ISwitchEventPublisher
 }
 
 /// <summary>Breaks the switch's own database at a chosen moment.</summary>
-public sealed class DatabaseFault : DbTransactionInterceptor, IDbConnectionInterceptor
+public sealed class DatabaseFault : DbTransactionInterceptor, IDbConnectionInterceptor, IDbCommandInterceptor
 {
     private int _loseNextAcknowledgement;
     private int _failNextCommit;
 
     public volatile bool Down;
     public bool DownAfterNextFault { get; set; }
+    /// <summary>Runs once, before the first query whose text contains the given fragment.</summary>
+    public (string Fragment, Func<Task> Action)? BeforeQuery { get; set; }
     public void LoseNextAcknowledgement() => _loseNextAcknowledgement = 1;
     public void FailNextCommit() => _failNextCommit = 1;
 
@@ -159,6 +161,17 @@ public sealed class DatabaseFault : DbTransactionInterceptor, IDbConnectionInter
     public ValueTask<InterceptionResult> ConnectionOpeningAsync(
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result, CancellationToken ct = default) =>
         Down ? throw Broken() : new(result);
+
+    public async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+    {
+        if (BeforeQuery is { } before && command.CommandText.Contains(before.Fragment))
+        {
+            BeforeQuery = null;
+            await before.Action();
+        }
+        return result;
+    }
 
     private NpgsqlException Broken()
     {

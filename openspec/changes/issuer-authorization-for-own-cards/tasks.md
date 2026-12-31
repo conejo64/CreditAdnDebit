@@ -42,9 +42,9 @@ Rules for every slice: test first (observed RED), money paths on real PostgreSQL
 
 ## 6. IsoSwitch: capture and reversal
 
-- [ ] 6.1 Capture routed by its original; pending and retried when uncertain; `Failed` on 400 and 409
-- [ ] 6.2 Reversal through the existing endpoint; `ReversalWorker` ignores issuer rows; reversal advice stays rejected
-- [ ] 6.3 Existing behavior of the other routes does not change
+- [x] 6.1 Capture routed by its original; pending and retried when uncertain; `Failed` on 400 and 409
+- [x] 6.2 Reversal through the existing endpoint; `ReversalWorker` ignores issuer rows; reversal advice stays rejected
+- [x] 6.3 Existing behavior of the other routes does not change
 
 ## 7. End to end
 

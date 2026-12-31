@@ -24,6 +24,12 @@ public sealed class CardVaultIssuerClient(IHttpClientFactory http, IOptions<Issu
     public Task<IssuerAnswer> VoidAsync(Guid authorizationId, CancellationToken ct) =>
         SendAsync($"{authorizationId}/void", null, answer => answer.Status == "VOIDED" ? new(IssuerOutcome.Accepted) : Unknown("INVALID_ANSWER"), ct);
 
+    public Task<IssuerAnswer> CaptureAsync(Guid authorizationId, Guid operationId, decimal amount, string stan, CancellationToken ct) =>
+        SendAsync($"{authorizationId}/captures/{operationId}", new { amount, stan }, ReadDecision, ct);
+
+    public Task<IssuerAnswer> ReverseAsync(Guid authorizationId, Guid operationId, CancellationToken ct) =>
+        SendAsync($"{authorizationId}/reversals/{operationId}", null, ReadDecision, ct);
+
     public void Dispose() => _tokenLock.Dispose();
 
     private static IssuerAnswer ReadDecision(AnswerBody answer) => (answer.Decision, answer.ResponseCode) switch

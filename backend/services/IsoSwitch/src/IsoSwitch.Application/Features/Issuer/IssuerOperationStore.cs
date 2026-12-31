@@ -26,14 +26,39 @@ public sealed class IssuerOperationStore(IsoSwitchDbContext db)
                await db.ReversalAttempts.AnyAsync(a => a.ReversalId == id, ct);
     }
 
+    public Task<ReversalAttempt?> FindReversalAsync(IssuerOperation operation, CancellationToken ct) =>
+        db.ReversalAttempts.AsNoTracking().SingleOrDefaultAsync(
+            a => a.TraceId == operation.TraceId && a.ReversalId == operation.OperationId, ct);
+
     /// <summary>Stores the operation with its transaction. False when the key or the trace is already taken.</summary>
-    public async Task<bool> TryCreateAsync(IssuerOperation operation, TransactionEntity transaction)
+    public Task<bool> TryCreateAsync(IssuerOperation operation, TransactionEntity transaction) =>
+        TryCreateAsync(operation, transaction, () => Task.CompletedTask);
+
+    /// <summary>
+    /// Stores a reversal and marks its original. False when the key is taken or the original has another
+    /// reversal that was not declined.
+    /// </summary>
+    public Task<bool> TryCreateReversalAsync(IssuerOperation operation)
+    {
+        // CardVault generates the RRN of issuer operations.
+        var attempt = new ReversalAttempt { TraceId = operation.TraceId, ReversalId = operation.OperationId, Rrn = "" };
+        return TryCreateAsync(operation, attempt, () => TransactionOf(operation).ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.ReversalState, "REVERSAL_PENDING")
+            .SetProperty(t => t.ReversalStatus, "PENDING")
+            .SetProperty(t => t.ReversalAttemptedOn, DateTimeOffset.UtcNow)
+            .SetProperty(t => t.ReversalAttempts, t => t.ReversalAttempts + 1), CancellationToken.None));
+    }
+
+    private async Task<bool> TryCreateAsync(IssuerOperation operation, object row, Func<Task> alsoSave)
     {
         db.IssuerOperations.Add(operation);
-        db.Transactions.Add(transaction);
+        db.Add(row);
         try
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
             await db.SaveChangesAsync(CancellationToken.None);
+            await alsoSave();
+            await transaction.CommitAsync(CancellationToken.None);
             return true;
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
@@ -56,6 +81,45 @@ public sealed class IssuerOperationStore(IsoSwitchDbContext db)
 
     public Task<bool> CompleteVoidAsync(IssuerOperation operation) =>
         MoveAsync(operation, IssuerOperationStates.Voiding, IssuerOperationStates.Voided, null, null, () => Task.CompletedTask);
+
+    public Task<bool> SettleCaptureAsync(IssuerOperation operation, bool approved, string responseCode) =>
+        MoveAsync(operation, IssuerOperationStates.Sending, IssuerOperationStates.Settled, null, null, () => SetOutcomeAsync(
+            operation.TraceId, "0210", approved ? TransactionStatuses.Captured : TransactionStatuses.Declined, approved, responseCode));
+
+    public Task<bool> SettleReversalAsync(IssuerOperation operation, bool approved, string responseCode) =>
+        MoveAsync(operation, IssuerOperationStates.Sending, IssuerOperationStates.Settled, null, null, async () =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            await SetReversalAsync(operation, approved ? "REVERSED" : TransactionStatuses.Declined, responseCode);
+            if (approved)
+                await TransactionOf(operation).ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.Status, "REVERSED")
+                    .SetProperty(t => t.Decision, "REVERSED")
+                    .SetProperty(t => t.ResponseCode, responseCode)
+                    .SetProperty(t => t.ReversalState, "REVERSAL_CONFIRMED")
+                    .SetProperty(t => t.ReversalStatus, "CONFIRMED")
+                    .SetProperty(t => t.ReversalConfirmedOn, now)
+                    .SetProperty(t => t.CompletedOn, now)
+                    .SetProperty(t => t.UpdatedOn, now), CancellationToken.None);
+            else
+                await TransactionOf(operation).ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.ReversalState, "REVERSAL_FAILED")
+                    .SetProperty(t => t.ReversalStatus, "FAILED")
+                    .SetProperty(t => t.UpdatedOn, now), CancellationToken.None);
+        });
+
+    /// <summary>CardVault refused the operation itself: an operator must resolve it.</summary>
+    public Task<bool> FailAsync(IssuerOperation operation, string? error) =>
+        MoveAsync(operation, IssuerOperationStates.Sending, IssuerOperationStates.Failed, null, error, async () =>
+        {
+            // A capture is in doubt itself; a reversal leaves the original's status and marks it.
+            var isCapture = operation.Type == IssuerOperationTypes.Capture;
+            if (!isCapture) await SetReversalAsync(operation, TransactionStatuses.InDoubt, "");
+            await TransactionOf(operation).ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.Status, t => isCapture ? TransactionStatuses.InDoubt : t.Status)
+                .SetProperty(t => t.InDoubt, true)
+                .SetProperty(t => t.UpdatedOn, DateTimeOffset.UtcNow), CancellationToken.None);
+        });
 
     public Task RetryAsync(IssuerOperation operation, string state, DateTimeOffset nextAttemptOn, string? error) =>
         db.IssuerOperations.Where(o => o.OperationId == operation.OperationId && o.State == state)
@@ -95,6 +159,15 @@ public sealed class IssuerOperationStore(IsoSwitchDbContext db)
         await transaction.CommitAsync(CancellationToken.None);
         return true;
     }
+
+    private Task SetReversalAsync(IssuerOperation operation, string outcome, string responseCode) =>
+        db.ReversalAttempts.Where(a => a.TraceId == operation.TraceId && a.ReversalId == operation.OperationId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.Outcome, outcome)
+                .SetProperty(a => a.ResponseCode, responseCode), CancellationToken.None);
+
+    private IQueryable<TransactionEntity> TransactionOf(IssuerOperation operation) =>
+        db.Transactions.Where(t => t.TraceId == operation.TraceId);
 
     private Task SetOutcomeAsync(string traceId, string mti, string status, bool approved, string responseCode)
     {

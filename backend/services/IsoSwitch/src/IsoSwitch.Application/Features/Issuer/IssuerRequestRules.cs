@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using IsoSwitch.Application.Features.Transactions.Commands.AuthorizeTransaction;
+using IsoSwitch.Application.Features.Transactions.Commands.CaptureTransaction;
+using IsoSwitch.Application.Features.Transactions.Commands.ReversalTransaction;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
 
 namespace IsoSwitch.Application.Features.Issuer;
@@ -29,9 +31,28 @@ internal static class IssuerRequestRules
         Require(HasValue(request.MerchantId) && HasValue(request.TerminalId), "merchantId and terminalId are required.");
     }
 
+    public static void Validate(CaptureTransactionCommand request)
+    {
+        ValidateMoney(request.TraceId, request.Amount, request.Currency, request.Stan);
+        RejectSecrets(request.Pan, request.Track2, request.PinBlock, request.EmvTlv);
+    }
+
+    public static void Validate(ReversalTransactionCommand request)
+    {
+        RejectSecrets(request.PinBlock, request.EmvTlv);
+        Require(!HasValue(request.Currency) || Currency(request.Currency) == "840", "currency must be US dollars (840 or USD).");
+    }
+
     public static string Fingerprint(AuthorizeTransactionCommand request) => Hash(
         IssuerOperationTypes.Authorize, request.TraceId, request.Bin, Canonical(request.Amount), Currency(request.Currency),
         Trim(request.MerchantId), Trim(request.TerminalId), Trim(request.Stan), Trim(request.Mcc), Country(request.CountryCode));
+
+    public static string Fingerprint(CaptureTransactionCommand request) => Hash(
+        IssuerOperationTypes.Capture, request.TraceId, request.OriginalTraceId, request.Bin, Canonical(request.Amount),
+        Currency(request.Currency), Trim(request.MerchantId), Trim(request.TerminalId), Trim(request.Stan));
+
+    public static string Fingerprint(ReversalTransactionCommand request) => Hash(
+        IssuerOperationTypes.Reversal, request.OriginalTraceId);
 
     public static string? Trim(string? value) => value?.Trim();
     public static string? Country(string? value) => value?.Trim().ToUpperInvariant();

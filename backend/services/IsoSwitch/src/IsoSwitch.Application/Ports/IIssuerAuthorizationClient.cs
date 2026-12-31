@@ -31,4 +31,6 @@ public interface IIssuerAuthorizationClient
 {
     Task<IssuerAnswer> AuthorizeAsync(Guid authorizationId, IssuerAuthorizationRequest request, CancellationToken ct);
     Task<IssuerAnswer> VoidAsync(Guid authorizationId, CancellationToken ct);
+    Task<IssuerAnswer> CaptureAsync(Guid authorizationId, Guid operationId, decimal amount, string stan, CancellationToken ct);
+    Task<IssuerAnswer> ReverseAsync(Guid authorizationId, Guid operationId, CancellationToken ct);
 }

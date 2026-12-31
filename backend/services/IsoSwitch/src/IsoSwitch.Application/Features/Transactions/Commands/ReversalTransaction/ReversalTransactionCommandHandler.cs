@@ -16,19 +16,22 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
     private readonly IHsmService _hsmSvc;
     private readonly ISwitchEventPublisher _publisher;
     private readonly ILinkedReversalAudit _audit;
+    private readonly IssuerTransactionService _issuer;
 
     public ReversalTransactionCommandHandler(
         IsoSwitchDbContext db,
         ConnectorRegistry registry,
         IHsmService hsmSvc,
         ISwitchEventPublisher publisher,
-        ILinkedReversalAudit audit)
+        ILinkedReversalAudit audit,
+        IssuerTransactionService issuer)
     {
         _db = db;
         _registry = registry;
         _hsmSvc = hsmSvc;
         _publisher = publisher;
         _audit = audit;
+        _issuer = issuer;
     }
 
     public async Task<ReversalTransactionResult> Handle(ReversalTransactionCommand request, CancellationToken ct)
@@ -45,7 +48,7 @@ public class ReversalTransactionCommandHandler : IRequestHandler<ReversalTransac
         }
 
         if (IssuerTransactionService.IsIssuer(tx.ConnectorId))
-            throw IssuerRequestException.Invalid("Reversals of own cards are not available.");
+            return await _issuer.ReverseAsync(request, tx, ct);
 
         var traceId = tx.TraceId;
         var previous = await FindAttempt(traceId, request.IdempotencyKey, ct);

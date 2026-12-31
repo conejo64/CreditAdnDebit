@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
 using Microsoft.Extensions.Logging;
 
@@ -48,9 +49,47 @@ public sealed class IssuerOperationProcessor(
         if (moved) await PublishAsync(operation.TraceId);
     }
 
+    /// <summary>
+    /// Sends a capture or reversal. Without a definite answer, or if this fails, it stays pending and
+    /// the worker sends it again with the same id.
+    /// </summary>
+    public async Task SendAsync(IssuerOperation operation, CancellationToken ct)
+    {
+        var isCapture = operation.Type == IssuerOperationTypes.Capture;
+        var answer = isCapture
+            ? await CaptureAsync(operation, ct)
+            : await client.ReverseAsync(operation.AuthorizationId, operation.OperationId, ct);
+
+        switch (answer.Outcome)
+        {
+            case IssuerOutcome.Accepted or IssuerOutcome.Declined:
+                var approved = answer.Outcome == IssuerOutcome.Accepted;
+                var settled = isCapture
+                    ? await store.SettleCaptureAsync(operation, approved, answer.ResponseCode!)
+                    : await store.SettleReversalAsync(operation, approved, answer.ResponseCode!);
+                // A declined reversal does not change the transaction.
+                if (settled && (isCapture || approved)) await PublishAsync(operation.TraceId);
+                break;
+            case IssuerOutcome.Rejected:
+                if (!await store.FailAsync(operation, answer.Error)) break;
+                Alert(operation, operation.Attempts + 1, answer.Error);
+                await PublishAsync(operation.TraceId);
+                break;
+            default:
+                await RetryAsync(operation, IssuerOperationStates.Sending, answer);
+                break;
+        }
+    }
+
     /// <summary>Runs one operation claimed by the worker.</summary>
     public async Task ResumeAsync(IssuerOperation operation, CancellationToken ct)
     {
+        if (operation.State == IssuerOperationStates.Sending)
+        {
+            await SendAsync(operation, ct);
+            return;
+        }
+
         if (operation.State == IssuerOperationStates.Armed)
         {
             // Lost to the request handler: its outcome stands and there is nothing to void.
@@ -78,6 +117,14 @@ public sealed class IssuerOperationProcessor(
             // Informational event: the stored outcome does not depend on it.
             logger.LogWarning("The status event of {TraceId} was not published: {Error}", traceId, ex.GetType().Name);
         }
+    }
+
+    private async Task<IssuerAnswer> CaptureAsync(IssuerOperation operation, CancellationToken ct)
+    {
+        // Read back, so every retry sends exactly what was stored.
+        var capture = await store.FindTransactionAsync(operation.TraceId, CancellationToken.None);
+        var amount = long.Parse(capture!.Amount12!, CultureInfo.InvariantCulture) / 100m;
+        return await client.CaptureAsync(operation.AuthorizationId, operation.OperationId, amount, capture.Stan, ct);
     }
 
     private async Task VoidAsync(IssuerOperation operation, CancellationToken ct)
