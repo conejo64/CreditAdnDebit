@@ -88,51 +88,88 @@ public sealed class SwitchTxnConsumer : BackgroundService
 
             if (cr?.Message?.Value is null) continue;
 
-            try
-            {
-                using var doc = JsonDocument.Parse(cr.Message.Value);
-                var root = doc.RootElement;
-
-                var eventName = root.GetProperty("eventName").GetString() ?? "";
-                var payload = root.GetProperty("payload");
-
-                switch (eventName)
-                {
-                    case EventNames.SwitchPurchaseApprovedV1:
-                        await HandlePurchaseApprovedAsync(payload, stoppingToken);
-                        break;
-                    case EventNames.SwitchPurchaseReversedV1:
-                        await HandlePurchaseReversedAsync(payload, stoppingToken);
-                        break;
-                    case EventNames.SwitchRefundPostedV1:
-                        await HandleRefundPostedAsync(payload, stoppingToken);
-                        break;
-                    case EventNames.SwitchChargebackPostedV1:
-                        await HandleChargebackPostedAsync(payload, stoppingToken);
-                        break;
-
-                    // v42 preauth/clearing
-                    case EventNames.SwitchAuthApprovedV1:
-                        await HandleAuthApprovedAsync(payload, stoppingToken);
-                        break;
-                    case EventNames.SwitchAuthReversedV1:
-                        await HandleAuthReversedAsync(payload, stoppingToken);
-                        break;
-                    case EventNames.SwitchClearingPostedV1:
-                        await HandleClearingPostedAsync(payload, stoppingToken);
-                        break;
-                    default:
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed processing switch event: {Json}", cr.Message.Value);
-            }
+            await ProcessAsync(cr, stoppingToken);
         }
 
         _logger.LogInformation("SwitchTxnConsumer stopped.");
     }
+
+    /// <summary>Applies one switch event. A failure is logged and never stops the consumer.</summary>
+    public async Task ProcessAsync(ConsumeResult<string, string> cr, CancellationToken ct)
+    {
+        string? eventName = null;
+        string? eventId = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(cr.Message.Value);
+            var root = doc.RootElement;
+
+            if (IsInformational(root)) return;
+
+            eventName = root.GetProperty("eventName").GetString() ?? "";
+            eventId = root.TryGetProperty("eventId", out var id) ? id.GetString() : null;
+            var payload = root.GetProperty("payload");
+
+            switch (eventName)
+            {
+                case EventNames.SwitchPurchaseApprovedV1:
+                    await HandlePurchaseApprovedAsync(payload, ct);
+                    break;
+                case EventNames.SwitchPurchaseReversedV1:
+                    await HandlePurchaseReversedAsync(payload, ct);
+                    break;
+                case EventNames.SwitchRefundPostedV1:
+                    await HandleRefundPostedAsync(payload, ct);
+                    break;
+                case EventNames.SwitchChargebackPostedV1:
+                    await HandleChargebackPostedAsync(payload, ct);
+                    break;
+
+                // v42 preauth/clearing
+                case EventNames.SwitchAuthApprovedV1:
+                    await HandleAuthApprovedAsync(payload, ct);
+                    break;
+                case EventNames.SwitchAuthReversedV1:
+                    await HandleAuthReversedAsync(payload, ct);
+                    break;
+                case EventNames.SwitchClearingPostedV1:
+                    await HandleClearingPostedAsync(payload, ct);
+                    break;
+                default:
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Events may carry track data or a PIN block, and exception messages can quote them (a JSON
+            // error repeats the text it could not read). Only values that cannot be card data are logged.
+            _logger.LogError(
+                "Failed processing switch event {EventName} {EventId} at {Topic}/{Partition}/{Offset}: {ErrorType} ({InnerErrorType})\n{StackTrace}",
+                eventName is not null && KnownEvents.Contains(eventName) ? eventName : "unknown",
+                Guid.TryParse(eventId, out var id) ? id.ToString("N") : "unknown",
+                cr.Topic, cr.Partition.Value, cr.Offset.Value,
+                ex.GetType().Name, ex.InnerException?.GetType().Name ?? "none", ex.StackTrace);
+        }
+    }
+
+    private static readonly HashSet<string> KnownEvents =
+    [
+        EventNames.SwitchPurchaseApprovedV1, EventNames.SwitchPurchaseReversedV1,
+        EventNames.SwitchRefundPostedV1, EventNames.SwitchChargebackPostedV1,
+        EventNames.SwitchAuthApprovedV1, EventNames.SwitchAuthReversedV1,
+        EventNames.SwitchClearingPostedV1
+    ];
+
+    /// <summary>
+    /// <c>sw.tx.updated</c> reports the state of a switch transaction on this same topic. It has no
+    /// account or amount and never moves money.
+    /// </summary>
+    private static bool IsInformational(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object &&
+        !root.TryGetProperty("eventName", out _) &&
+        root.TryGetProperty("type", out var type) &&
+        type.ValueKind == JsonValueKind.String &&
+        type.GetString() == "sw.tx.updated";
 
     private async Task HandlePurchaseApprovedAsync(JsonElement payload, CancellationToken ct)
     {

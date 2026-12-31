@@ -280,7 +280,8 @@ Si no existe, responde **400** con `BIN not found in catalog`.
 - Versioned events:
   - switch.v1.purchase.approved / switch.v1.purchase.reversed
   - billing.v1.* and settlement.v1.batch.created
-- CardVault consumes switch events from Kafka (topic sw.tx.events) and posts Ledger entries.
+- CardVault consumes the `switch.v1.*` events from Kafka (topic sw.tx.events) and posts Ledger entries. It ignores
+  `sw.tx.updated`, published on the same topic by the REST transactions: that event is informational and moves no money.
   - Approved -> Purchase
   - Reversed -> Adjustment (negative)
 - IsoSwitch API adds simulation endpoints publishing versioned envelopes to Kafka:
