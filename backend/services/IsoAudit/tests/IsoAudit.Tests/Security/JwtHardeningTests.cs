@@ -81,6 +81,14 @@ public class JwtHardeningTests
         Assert.Equal(HttpStatusCode.Unauthorized, status);
     }
 
+    [Fact]
+    public async Task ServiceTokenOfTheInternalIssuerApi_Returns401()
+    {
+        var status = await CallLogsAsync(MintToken(issuer: CorrectIssuer, audience: CorrectAudience + ":internal"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+    }
+
     // ── G1-T5 — the issuer key is accepted; anything else is not ────────────
 
     [Fact]

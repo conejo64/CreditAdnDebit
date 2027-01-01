@@ -14,7 +14,7 @@ public sealed record ClosingTotalsResult(
 /// <summary>
 /// Pure closing-totals arithmetic extracted from BillingService.ApplyClosingTotals.
 /// Single source of truth for the terminal bucket-to-totals formula used by both
-/// GenerateStatementAsync and SwitchTxnConsumer.UpdateOpenStatementAsync.
+/// GenerateStatementAsync and RecalculateOpenStatementAsync.
 /// Takes only primitives; has no dependency on EF entities or Infrastructure.
 /// </summary>
 public static class ClosingTotalsCalculator

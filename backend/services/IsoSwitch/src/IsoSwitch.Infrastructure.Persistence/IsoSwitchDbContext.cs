@@ -14,6 +14,7 @@ public sealed class IsoSwitchDbContext : DbContext
     public DbSet<RoutingRuleCacheEntity> RoutingRulesCache => Set<RoutingRuleCacheEntity>();
     public DbSet<IsoSwitch.Infrastructure.Persistence.Routing.RoutingRuleV2Entity> RoutingRulesV2 => Set<IsoSwitch.Infrastructure.Persistence.Routing.RoutingRuleV2Entity>();
     public DbSet<ReversalAttempt> ReversalAttempts => Set<ReversalAttempt>();
+    public DbSet<IssuerOperation> IssuerOperations => Set<IssuerOperation>();
     public DbSet<TransactionEntity> Transactions => Set<TransactionEntity>();
 
     public DbSet<CountryCacheEntity> CountriesCache => Set<CountryCacheEntity>();
@@ -82,6 +83,17 @@ modelBuilder.Entity<TransactionEntity>(b =>
             b.ToTable("ReversalAttempts");
             b.HasKey(x => new { x.TraceId, x.ReversalId });
             b.HasIndex(x => x.TraceId).IsUnique().HasFilter("\"Outcome\" <> 'DECLINED'");
+        });
+        modelBuilder.Entity<IssuerOperation>(b =>
+        {
+            b.ToTable("IssuerOperations");
+            b.HasKey(x => x.OperationId);
+            b.Property(x => x.OperationId).ValueGeneratedNever();
+            b.Property(x => x.Type).HasMaxLength(16);
+            b.Property(x => x.Fingerprint).HasMaxLength(64);
+            b.Property(x => x.State).HasMaxLength(16);
+            b.Property(x => x.LastErrorCode).HasMaxLength(64);
+            b.HasIndex(x => x.NextAttemptOn).HasFilter("\"NextAttemptOn\" IS NOT NULL");
         });
         modelBuilder.Entity<IsoMessageLogEntity>(b =>
         {

@@ -37,7 +37,7 @@ public class CaptureTransactionCommandHandlerTests : IDisposable
         _publisher = Substitute.For<ISwitchEventPublisher>();
         _audit = Substitute.For<IIsoAuditService>();
 
-        _sut = new CaptureTransactionCommandHandler(_db, _registry, _router, _macSvc, _publisher, _audit);
+        _sut = new CaptureTransactionCommandHandler(_db, _registry, _router, _macSvc, _publisher, _audit, IssuerServices.Create(_db, _router));
     }
 
     public void Dispose() => _db.Dispose();

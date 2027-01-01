@@ -27,6 +27,14 @@ public class TokenService : IUserTokenService, IOpenBankingTokenIssuer
     public const string MfaPendingAudienceSuffix = ":mfa-pending";
     public static readonly TimeSpan MfaPendingTokenLifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// Token of the switch for the internal issuer API. Its own audience keeps it out of every other
+    /// endpoint, and keeps user and open-banking tokens out of that API.
+    /// </summary>
+    public const string InternalAudienceSuffix = ":internal";
+    public const string IssuerAuthorizeScope = "issuer:authorize";
+    public static readonly TimeSpan InternalTokenLifetime = TimeSpan.FromMinutes(5);
+
     private readonly JwtOptions _opt;
     private readonly JwtSigningKeys _keys;
     private readonly UserManager<AppUser> _users;
@@ -113,6 +121,18 @@ public class TokenService : IUserTokenService, IOpenBankingTokenIssuer
             audience: _opt.Audience,
             claims: claims,
             expires: DateTime.UtcNow.AddMinutes(_opt.AccessTokenMinutes),
+            signingCredentials: _keys.SigningCredentials);
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    public string CreateInternalToken(string clientId)
+    {
+        var token = new JwtSecurityToken(
+            issuer: _opt.Issuer,
+            audience: _opt.Audience + InternalAudienceSuffix,
+            claims: [new(JwtRegisteredClaimNames.Sub, clientId), new("scope", IssuerAuthorizeScope)],
+            expires: DateTime.UtcNow.Add(InternalTokenLifetime),
             signingCredentials: _keys.SigningCredentials);
 
         return new JwtSecurityTokenHandler().WriteToken(token);

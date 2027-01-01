@@ -10,7 +10,7 @@ namespace CardVault.Tests.Persistence;
 
 /// <summary>
 /// Successor of <c>AddPinKdfColumnsMigrationTests</c> after the Gate 0 / T7 rebaseline.
-/// The CardVault chain is a single <c>InitialBaseline</c> migration generated from the current model,
+/// The CardVault chain starts at the <c>InitialBaseline</c> migration,
 /// so the former per-migration guarantees are restated against the baseline:
 /// the PIN-KDF columns (SEC-02 3.3) exist on <c>Cards</c> and are nullable, the baseline is purely
 /// additive (it creates, never alters or drops, existing columns), and the real Npgsql migration
@@ -32,12 +32,21 @@ public sealed class InitialBaselineMigrationTests
     }
 
     [Fact]
-    public void Chain_IsExactlyTheInitialBaseline()
+    public void Chain_StartsAtTheInitialBaseline()
     {
         using var db = CreateNpgsqlContext();
 
-        db.Database.GetMigrations().Should().ContainSingle()
-            .Which.Should().Be(MigrationBaselineAdoption.BaselineMigrationId);
+        db.Database.GetMigrations().First().Should().Be(MigrationBaselineAdoption.BaselineMigrationId);
+    }
+
+    [Fact]
+    public void AddIssuerAuthorizations_OnlyAddsItsTables()
+    {
+        var operations = BuildOperations(new AddIssuerAuthorizations(), "Up").Operations;
+
+        operations.OfType<CreateTableOperation>().Select(op => op.Name)
+            .Should().BeEquivalentTo("IssuerAuthorizations", "IssuerAuthorizationOperations");
+        operations.Should().OnlyContain(op => op is CreateTableOperation || op is CreateIndexOperation);
     }
 
     [Fact]
@@ -62,7 +71,7 @@ public sealed class InitialBaselineMigrationTests
     [Fact]
     public void Up_CreatesCards_WithNullablePinKdfColumns_AndOnlyCreates()
     {
-        var builder = BuildOperations("Up");
+        var builder = BuildOperations(new InitialBaseline(), "Up");
 
         var cards = builder.Operations.OfType<CreateTableOperation>().Should().ContainSingle(op => op.Name == "Cards").Subject;
 
@@ -84,16 +93,15 @@ public sealed class InitialBaselineMigrationTests
     [Fact]
     public void Down_DropsEveryTableTheBaselineCreates()
     {
-        var created = BuildOperations("Up").Operations.OfType<CreateTableOperation>().Select(op => op.Name).ToList();
-        var dropped = BuildOperations("Down").Operations.OfType<DropTableOperation>().Select(op => op.Name).ToList();
+        var created = BuildOperations(new InitialBaseline(), "Up").Operations.OfType<CreateTableOperation>().Select(op => op.Name).ToList();
+        var dropped = BuildOperations(new InitialBaseline(), "Down").Operations.OfType<DropTableOperation>().Select(op => op.Name).ToList();
 
         created.Should().NotBeEmpty();
         dropped.Should().BeEquivalentTo(created, "Down() must undo exactly what Up() created");
     }
 
-    private static MigrationBuilder BuildOperations(string method)
+    private static MigrationBuilder BuildOperations(Migration migration, string method)
     {
-        var migration = new InitialBaseline();
         var builder = new MigrationBuilder(activeProvider: "Npgsql.EntityFrameworkCore.PostgreSQL");
 
         migration.GetType()

@@ -4,10 +4,12 @@ using BuildingBlocks.Security;
 using IsoSwitch.Api;
 using IsoSwitch.Application;
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Messaging;
 using IsoSwitch.Infrastructure.Consumers;
 using IsoSwitch.Api.Iso8583;
+using IsoSwitch.Api.Issuer;
 using IsoSwitch.Api.Routing;
 using IsoSwitch.Api.Security;
 using Confluent.Kafka;
@@ -157,6 +159,23 @@ builder.Services.AddScoped<CatalogAuditPersistence>();
 builder.Services.AddScoped<CommercialIsoEndpointGuard>();
 builder.Services.AddSingleton<Field90Service>();
 builder.Services.AddHostedService<ReversalWorker>();
+// Authorization of the cards CardVault issues. The worker always runs: a rollback must not leave open voids.
+builder.Services.AddOptions<IssuerAuthorizationOptions>()
+    .BindConfiguration(IssuerAuthorizationOptions.Section)
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<IssuerAuthorizationOptions>, IssuerAuthorizationOptionsValidator>();
+builder.Services.AddHttpClient(CardVaultIssuerClient.HttpClientName, client =>
+    {
+        client.Timeout = Timeout.InfiniteTimeSpan; // The client sets one deadline for the whole operation.
+        client.MaxResponseContentBufferSize = 64 * 1024;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RemoveAllLoggers(); // Requests carry the service token and the card token.
+builder.Services.AddSingleton<IIssuerAuthorizationClient, CardVaultIssuerClient>();
+builder.Services.AddScoped<IssuerOperationStore>();
+builder.Services.AddScoped<IssuerOperationProcessor>();
+builder.Services.AddScoped<IssuerTransactionService>();
+builder.Services.AddHostedService<IssuerOperationWorker>();
 // IsoSimulatorOptions is registered unconditionally (pure config data, no side
 // effects) so the `/simulator/options` minimal API endpoint can resolve it from
 // DI in every environment; only the simulator's hosted services are dev-gated.
@@ -172,12 +191,8 @@ if (commercialOptions.CanExposeDemoSurfaces && builder.Environment.IsDevelopment
     // v29 - Retry republisher (consumes <topic>.retry and republishes to original after backoff)
     if ((builder.Configuration["Kafka:RetryRepublisher:Enabled"] ?? "true").Equals("true", StringComparison.OrdinalIgnoreCase))
     {
-        builder.Services.AddHostedService(sp =>
-        {
-            var cfg = sp.GetRequiredService<IConfiguration>();
-            var logger = sp.GetRequiredService<ILogger<KafkaRetryRepublisherWorker>>();
-            return new KafkaRetryRepublisherWorker(bootstrapServers: cfg["Kafka:BootstrapServers"] ?? "localhost:9092", groupId: cfg["Kafka:RetryRepublisher:GroupId"] ?? "isoswitch-retry-republisher", clientId: cfg["Kafka:ClientId"] ?? "IsoSwitch.Api", retryTopic: cfg["Kafka:Topics:PciAudit"] ?? "sw.audit.pci" + (cfg["Kafka:Retry:Suffix"] ?? ".retry"), logger: logger, signingSecret: cfg["Kafka:SigningSecret"], baseDelayMs: int.TryParse(cfg["Kafka:RetryRepublisher:BaseDelayMs"], out var bd) ? bd : 500, maxDelayMs: int.TryParse(cfg["Kafka:RetryRepublisher:MaxDelayMs"], out var md) ? md : 30000);
-        });
+        builder.Services.AddHostedService(sp => PciAuditRetryRepublisher.Create(
+            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<KafkaRetryRepublisherWorker>>()));
     }
 }
 
@@ -341,7 +356,9 @@ public sealed record PanMapTokenRequest(string TokenPan, string AccountId);
 public sealed record TokenizePanRequest(string Pan);
 public sealed record PanMapV51Request(string Pan, string AccountId);
 public sealed record AuthorizeRequest(string TraceId, int Bin, decimal Amount, string Currency, string MerchantId, string TerminalId, string Stan, string? PinBlock, string? EmvTlv, // v16: optional ISO fields (demo). Avoid real PAN in production; prefer tokenization.
-string? Pan, string? ExpiryYyMm, string? PosEntryMode, string? PosConditionCode, string? Track2, string? AdditionalAmounts54, string? Private60, string? Private61, string? Private62);
+string? Pan, string? ExpiryYyMm, string? PosEntryMode, string? PosConditionCode, string? Track2, string? AdditionalAmounts54, string? Private60, string? Private61, string? Private62,
+// Own cards: the vault token, merchant category and country on authorize; the original authorization on capture.
+string? CardToken = null, string? Mcc = null, string? CountryCode = null, string? OriginalTraceId = null);
 public sealed record ReversalRequest(string OriginalTraceId, string MerchantId, string TerminalId, string Currency, string? PinBlock, string? EmvTlv);
 public sealed record SwitchAuthApprovedV1(Guid AccountId, decimal Amount, string Network, string Mti, string Stan, string Rrn, string? OriginalDataElements90, DateTimeOffset PostedOn);
 public sealed record SwitchAuthReversedV1(Guid AccountId, decimal Amount, string Network, string Mti, string Stan, string Rrn, string? OriginalDataElements90, DateTimeOffset PostedOn);

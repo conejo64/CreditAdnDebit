@@ -82,6 +82,7 @@ builder.Services.AddScoped<FeeService>();
 builder.Services.AddScoped<DisputeService>();
 builder.Services.AddScoped<HoldService>();
 builder.Services.AddScoped<HoldMaintenanceService>();
+builder.Services.AddScoped<IssuerAuthorizationService>();
 builder.Services.AddScoped<AvailableCreditService>();
 builder.Services.AddScoped<RiskDecisionService>();
 builder.Services.AddScoped<AuthDecisionPublisher>();
@@ -162,6 +163,10 @@ builder.Services.AddOptions<RequiredConnectionStringsOptions>()
     .BindConfiguration("ConnectionStrings")
     .ValidateOnStart();
 builder.Services.AddSingleton<IValidateOptions<RequiredConnectionStringsOptions>, RequiredConnectionStringsOptionsValidator>();
+builder.Services.AddOptions<IssuerApiOptions>()
+    .BindConfiguration(IssuerApiOptions.Section)
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<IssuerApiOptions>, IssuerApiOptionsValidator>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<CardVault.Application.Ports.IUserTokenService>(sp => sp.GetRequiredService<TokenService>());
 builder.Services.AddScoped<CardVault.Application.Ports.IOpenBankingTokenIssuer>(sp => sp.GetRequiredService<TokenService>());
@@ -193,7 +198,24 @@ builder.Services.AddIdentityCore<AppUser>(opt =>
 // AuthN/AuthZ
 // G1-T5: the bearer handler validates with the public half of the issuer key (ES256 only).
 // Options are resolved from DI so they are the validated ones, including an ephemeral pair.
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer()
+    .AddJwtBearer(IssuerApiOptions.AuthenticationScheme, _ => { });
+// The internal issuer API has its own scheme: only its audience, and only from the Authorization header.
+builder.Services.AddOptions<JwtBearerOptions>(IssuerApiOptions.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>, JwtSigningKeys>((o, jwtOptions, signingKeys) =>
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Value.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Value.Audience + TokenService.InternalAudienceSuffix,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = signingKeys.PublicSecurityKey,
+            ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256],
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        });
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IOptions<JwtOptions>, JwtSigningKeys>((o, jwtOptions, signingKeys) =>
     {
@@ -270,6 +292,10 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("CanManageAccounting",    p => p.RequireAssertion(ctx => RoleOrPerm(ctx.User, PermissionCatalog.AccountingManage,      "Admin")));
     options.AddPolicy("CanViewCollections",     p => p.RequireAssertion(ctx => RoleOrPerm(ctx.User, PermissionCatalog.CollectionsView,       "Admin", "Operator", "Auditor")));
     options.AddPolicy("CanManageCollections",   p => p.RequireAssertion(ctx => RoleOrPerm(ctx.User, PermissionCatalog.CollectionsManage,     "Admin", "Operator")));
+    options.AddPolicy(IssuerApiOptions.Policy, p => p
+        .AddAuthenticationSchemes(IssuerApiOptions.AuthenticationScheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim("scope", TokenService.IssuerAuthorizeScope));
     options.AddPolicy("CanReadOpenBankingBalances", p => p.RequireAssertion(ctx =>
         string.Equals(ctx.User.FindFirstValue("grant_type"), "client_credentials", StringComparison.OrdinalIgnoreCase) &&
         HasScope(ctx.User, "ob:balances")));
@@ -286,7 +312,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth_password_reset", httpContext => RateLimitPartition.GetFixedWindowLimiter(partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "anon", factory: _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueProcessingOrder = QueueProcessingOrder.OldestFirst, QueueLimit = 0 }));
     // ── G1-T1: anonymous authentication endpoints (fixed window, per client IP) ──
     // Policy defaults: login 10/min, mfa 10/min (enable + verify share a window),
-    // refresh 30/min. Overridable through Auth:RateLimits:{Login|Mfa|Refresh}:PermitLimit
+    // refresh 30/min, internal service token 10/min. Overridable through Auth:RateLimits:{Login|Mfa|Refresh|InternalToken}:PermitLimit
     // and :WindowSeconds (tests lower the limits; operators may raise them behind a
     // trusted proxy). The partition is the client IP only: the request body is not
     // available to the synchronous partitioner, so per-e-mail keying would need a
@@ -310,6 +336,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth_login",   httpContext => AuthFixedWindow(httpContext, "auth_login",   "Login",   defaultPermitLimit: 10));
     options.AddPolicy("auth_mfa",     httpContext => AuthFixedWindow(httpContext, "auth_mfa",     "Mfa",     defaultPermitLimit: 10));
     options.AddPolicy("auth_refresh", httpContext => AuthFixedWindow(httpContext, "auth_refresh", "Refresh", defaultPermitLimit: 30));
+    options.AddPolicy(IssuerApiOptions.TokenRateLimit, httpContext => AuthFixedWindow(httpContext, IssuerApiOptions.TokenRateLimit, "InternalToken", defaultPermitLimit: 10));
     options.AddPolicy("vault_admin_ops", httpContext => RateLimitPartition.GetFixedWindowLimiter(
         partitionKey: httpContext.User?.Identity?.Name ?? httpContext.Connection.RemoteIpAddress?.ToString() ?? "anon",
         factory: _ => new FixedWindowRateLimiterOptions

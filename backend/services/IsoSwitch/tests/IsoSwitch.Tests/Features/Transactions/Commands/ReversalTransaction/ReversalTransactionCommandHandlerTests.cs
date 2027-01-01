@@ -4,6 +4,7 @@ using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
 using IsoSwitch.Infrastructure.SwitchIso8583.Iso;
 using IsoSwitch.Infrastructure.SwitchIso8583.Connectors;
+using IsoSwitch.Infrastructure.SwitchIso8583.Routing;
 using IsoSwitch.Tests.Infrastructure;
 using FluentAssertions;
 using NSubstitute;
@@ -34,7 +35,8 @@ public class ReversalTransactionCommandHandlerTests : IDisposable
         _publisher = Substitute.For<ISwitchEventPublisher>();
         _audit = Substitute.For<ILinkedReversalAudit>();
 
-        _sut = new ReversalTransactionCommandHandler(_db, _registry, _macSvc, _publisher, _audit);
+        _sut = new ReversalTransactionCommandHandler(_db, _registry, _macSvc, _publisher, _audit,
+            IssuerServices.Create(_db, Substitute.For<IRoutingEngineV2>()));
     }
 
     public void Dispose() => _db.Dispose();

@@ -10,6 +10,7 @@ on:
       # Gate 0 chained PRs target intermediate chain branches; review them with CI too.
       - 'fix/gate0-**'
       - 'fix/gate1-**'
+      - 'feat/issuer-authorization**'
 
 jobs:
   secret-scan:

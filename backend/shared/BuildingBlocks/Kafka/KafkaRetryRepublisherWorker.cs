@@ -62,6 +62,8 @@ public sealed class KafkaRetryRepublisherWorker : BackgroundService
         _consumer.Subscribe(_retryTopic);
     }
 
+    public string RetryTopic => _retryTopic;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Yield();

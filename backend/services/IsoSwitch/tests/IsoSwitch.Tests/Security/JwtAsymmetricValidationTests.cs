@@ -25,9 +25,9 @@ public sealed class JwtAsymmetricValidationTests : IClassFixture<IsoSwitchWebApp
 
     public JwtAsymmetricValidationTests(IsoSwitchWebApplicationFactory factory) => _factory = factory;
 
-    private static string Mint(SigningCredentials credentials) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+    private static string Mint(SigningCredentials credentials, string audience = IsoSwitchWebApplicationFactory.Audience) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
         issuer: IsoSwitchWebApplicationFactory.Issuer,
-        audience: IsoSwitchWebApplicationFactory.Audience,
+        audience: audience,
         claims: [new Claim(ClaimTypes.NameIdentifier, "asymmetric-test-user"), new Claim(ClaimTypes.Role, "Admin")],
         notBefore: DateTime.UtcNow.AddMinutes(-1),
         expires: DateTime.UtcNow.AddMinutes(10),
@@ -64,6 +64,14 @@ public sealed class JwtAsymmetricValidationTests : IClassFixture<IsoSwitchWebApp
     public async Task Es256TokenSignedWithADifferentPrivateKey_IsRejected()
     {
         var token = Mint(IsoSwitchWebApplicationFactory.CreateSigningCredentials(EcdsaKeyMaterial.GenerateKeyPair().PrivateKeyPem));
+
+        (await CallProtectedEndpointAsync(token)).Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ServiceTokenOfTheInternalIssuerApi_IsRejected()
+    {
+        var token = Mint(IsoSwitchWebApplicationFactory.CreateSigningCredentials(), IsoSwitchWebApplicationFactory.Audience + ":internal");
 
         (await CallProtectedEndpointAsync(token)).Should().Be(HttpStatusCode.Unauthorized);
     }

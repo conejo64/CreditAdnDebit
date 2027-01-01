@@ -441,12 +441,89 @@ public sealed class BillingService
     }
 
     /// <summary>
+    /// Recalculates the open statement that covers <paramref name="postedOn"/>, if there is one, from the
+    /// whole ledger of its cycle. Runs under the account lock: two recalculations at once would let the
+    /// one that read less overwrite the other.
+    /// </summary>
+    public Task RecalculateOpenStatementAsync(Guid accountId, DateTimeOffset postedOn, CancellationToken ct)
+        => _db.WithAccountLockAsync(accountId, async () =>
+        {
+            await UpdateOpenStatementAsync(accountId, postedOn, ct);
+            return true;
+        }, ct);
+
+    private async Task UpdateOpenStatementAsync(Guid accountId, DateTimeOffset postedOn, CancellationToken ct)
+    {
+        var st = await _db.Statements.FirstOrDefaultAsync(x =>
+            x.AccountId == accountId &&
+            x.Status == StatementStatus.Open &&
+            postedOn.UtcDateTime >= x.CycleStart &&
+            postedOn.UtcDateTime <= x.CycleEnd, ct);
+
+        if (st is null) return;
+
+        var cycleStart = st.CycleStart;
+        var cycleEnd = st.CycleEnd;
+
+        // Billable ledger before the cycle (mirrors GenerateStatementAsync): authorization
+        // holds are shadow entries and never posted debt; deferred principal is owed but billed through
+        // installments, so neither enters a statement balance directly.
+        var prevBalance = await _db.LedgerEntries.AsNoTracking()
+            .Where(x => x.AccountId == accountId &&
+                        x.PostedOn < cycleStart &&
+                        x.Type != LedgerEntryType.AuthorizationHold &&
+                        x.Type != LedgerEntryType.DeferredPrincipal)
+            .SumAsync(x => x.Amount, ct);
+
+        var cycleEntries = await _db.LedgerEntries.AsNoTracking()
+            .Where(x => x.AccountId == accountId && x.PostedOn >= cycleStart && x.PostedOn <= cycleEnd)
+            .ToListAsync(ct);
+
+        st.PreviousBalance = prevBalance;
+
+        // Purchases include PURCHASE + CLEARING + signed adjustments. Holds are excluded.
+        // Credit types (refund, reversal, chargeback) are negative and reported with payments,
+        // mirroring GenerateStatementAsync.
+        st.Purchases = cycleEntries.Where(x =>
+                x.Type == LedgerEntryType.Purchase ||
+                x.Type == LedgerEntryType.Clearing ||
+                x.Type == LedgerEntryType.Adjustment)
+            .Sum(x => x.Amount);
+
+        st.Payments = cycleEntries.Where(x =>
+                x.Type == LedgerEntryType.Payment ||
+                x.Type == LedgerEntryType.Refund ||
+                x.Type == LedgerEntryType.Reversal ||
+                x.Type == LedgerEntryType.Chargeback)
+            .Sum(x => x.Amount);
+        st.Fees = cycleEntries.Where(x => x.Type == LedgerEntryType.Fee).Sum(x => x.Amount);
+        st.Interest = cycleEntries.Where(x => x.Type == LedgerEntryType.Interest).Sum(x => x.Amount);
+
+        // Installments already billed into this cycle (ledger debits dated at the
+        // cycle close). DeferredPrincipal entries are excluded from every bucket.
+        var installments = cycleEntries.Where(x => x.Type == LedgerEntryType.Installment).Sum(x => x.Amount);
+
+        st.InterestAccrued = st.Interest;
+
+        // ADR-6: ApplyClosingTotals owns the terminal bucket-to-totals formula. NewBalance is set to
+        // computedBalance first so both paths feed identical input.
+        var computedBalance = st.PreviousBalance + st.Purchases + st.Payments + st.Fees + st.Interest + installments;
+        st.NewBalance = computedBalance;
+        ApplyClosingTotals(st);
+
+        var mp = await _minPay.GetDefaultAsync(ct);
+        st.MinimumPayment = _minPay.CalculateMinimum(st, mp);
+
+        await _db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
     /// Applies the closing-totals formula to an already-populated statement entity.
     /// Caller is responsible for setting InterestAccrued and Fees (+ NewBalance for the
-    /// consumer path) before calling this method.
+    /// open-statement path) before calling this method.
     ///
     /// ADR-6: single source of truth for the terminal bucket-to-totals formula used by
-    /// both GenerateStatementAsync and SwitchTxnConsumer.UpdateOpenStatementAsync.
+    /// both GenerateStatementAsync and RecalculateOpenStatementAsync.
     /// ADR-7: pure arithmetic delegated to Domain calculator; entity mutation stays here.
     /// </summary>
     public void ApplyClosingTotals(StatementEntity st)

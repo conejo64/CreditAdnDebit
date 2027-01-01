@@ -39,7 +39,7 @@ public class AuthorizeTransactionCommandHandlerTests : IDisposable
         _publisher = Substitute.For<ISwitchEventPublisher>();
         _audit = Substitute.For<IIsoAuditService>();
 
-        _sut = new AuthorizeTransactionCommandHandler(_db, _registry, _routerV2, _macSvc, _publisher, _audit,
+        _sut = new AuthorizeTransactionCommandHandler(_db, _registry, _routerV2, _macSvc, _publisher, _audit, IssuerServices.Create(_db, _routerV2),
             NullLogger<AuthorizeTransactionCommandHandler>.Instance);
 
         // Default routing

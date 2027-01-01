@@ -1,4 +1,5 @@
 using IsoSwitch.Application.Config;
+using IsoSwitch.Application.Features.Issuer;
 using IsoSwitch.Domain;
 using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
@@ -63,6 +64,9 @@ public class ReversalAdviceCommandHandler : IRequestHandler<ReversalAdviceComman
         {
             throw new InvalidOperationException("Original transaction not found");
         }
+
+        if (IssuerTransactionService.IsIssuer(originalTx.ConnectorId))
+            throw IssuerRequestException.Invalid("Reversal advice is not accepted for own cards; use a reversal.");
 
         var connectorId = originalTx.ConnectorId;
         var originalMti = originalTx.RequestMti;

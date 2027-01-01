@@ -8,8 +8,8 @@ namespace CardVault.IntegrationTests.Issuer;
 /// <summary>
 /// Test implementation of <see cref="IContactDataEncryptor"/> with the same wire semantics as the
 /// production <c>CardVault.Api.Vault.VaultCrypto</c> (JSON payload, AES-256-GCM, 12-byte nonce,
-/// 16-byte tag, Base64 parts). It lives here because this project deliberately does not reference
-/// <c>CardVault.Api</c>; the key is a fixed test value and must never be used outside tests.
+/// 16-byte tag, Base64 parts). It serves the tests that build
+/// their services without the host; the key is a fixed test value and must never be used outside tests.
 /// </summary>
 public sealed class AesGcmTestEncryptor : IContactDataEncryptor
 {

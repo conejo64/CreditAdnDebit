@@ -21,7 +21,10 @@ public record AuthorizeTransactionCommand(
     string? Private60,
     string? Private61,
     string? Private62,
-    string? IdempotencyKey
+    string? IdempotencyKey,
+    string? CardToken = null,
+    string? Mcc = null,
+    string? CountryCode = null
 ) : IRequest<AuthorizeTransactionResult>;
 
 public record AuthorizeTransactionResult(

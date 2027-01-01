@@ -86,6 +86,17 @@ import { catchError } from 'rxjs/operators';
                     </div>
                   </div>
 
+                  <div class="d-flex gap-3 mb-3" *ngIf="selectedCardId">
+                    <div class="input-group flex-grow-1">
+                       <label for="simMcc">Rubro del comercio (MCC)</label>
+                       <input id="simMcc" type="text" maxlength="4" inputmode="numeric" class="form-control font-monospace" [(ngModel)]="mcc">
+                    </div>
+                    <div class="input-group flex-grow-1">
+                       <label for="simCountry">País (código de 2 letras)</label>
+                       <input id="simCountry" type="text" maxlength="2" class="form-control font-monospace" [(ngModel)]="countryCode">
+                    </div>
+                  </div>
+
                   <div class="input-group mb-3" *ngIf="source === 'ATM'">
                     <label>PIN de Tarjeta (DE 52 - PinBlock)</label>
                     <input type="password" maxlength="4" class="form-control text-center font-monospace" style="letter-spacing: 12px; font-size: 20px;" [(ngModel)]="pin" placeholder="****">
@@ -139,6 +150,9 @@ import { catchError } from 'rxjs/operators';
                  </div>
                  <div *ngFor="let log of terminalLog" class="mb-2 d-flex justify-content-between align-items-center">
                     <span [innerHTML]="log.html"></span>
+                    <button *ngIf="log.data?.cardToken" class="btn btn-outline btn-sm py-0 px-2" style="font-size: 10px; color: #4ade80; border-color: #444;" [disabled]="isSending" (click)="sendCapture(log.data)">
+                       CAPTURAR
+                    </button>
                     <button *ngIf="log.canReverse" class="btn btn-outline btn-sm py-0 px-2" style="font-size: 10px; color: #f87171; border-color: #444;" (click)="sendReversal(log.data)">
                        REVERSAR
                     </button>
@@ -191,6 +205,8 @@ export class SimulatorComponent {
    pin: string = '';
    amount: number | null = 10.00;
    procCode: string = '000000';
+   mcc: string = '5411';
+   countryCode: string = 'EC';
 
    cards: any[] = [];
    selectedCardId: string = '';
@@ -229,6 +245,11 @@ export class SimulatorComponent {
    onSourceChange(src: 'POS' | 'ATM') {
       this.source = src;
       this.procCode = src === 'POS' ? '000000' : '010000';
+      if (src === 'ATM' && this.selectedCardId) {
+         // Own cards take no PIN yet, so the card picker is only offered for purchases.
+         this.selectedCardId = '';
+         this.panToken = '';
+      }
    }
 
    onCardSelect(cardId: string) {
@@ -236,6 +257,8 @@ export class SimulatorComponent {
       if (card) {
          this.panToken = card.panToken;
          this.bin = parseInt(card.bin);
+      } else {
+         this.panToken = '';
       }
    }
 
@@ -276,6 +299,8 @@ export class SimulatorComponent {
                this.appendLog('<<< Reverso confirmado', 'text-success-light');
             } else if (res.status === 'DECLINED') {
                this.appendLog('<<< Reverso rechazado', 'text-danger-light');
+            } else if (res.status === 'PENDING') {
+               this.appendLog('<<< Reverso en proceso. El switch lo reintenta automáticamente.', 'text-warning');
             } else {
                this.appendLog('<<< Reverso sin confirmar. Requiere conciliación.', 'text-warning');
             }
@@ -287,6 +312,53 @@ export class SimulatorComponent {
          }
       });
    }
+
+   private readonly captures = new WeakMap<object, { payload: any; key: string }>();
+
+   sendCapture(original: any) {
+      // Kept per purchase: repeating an uncertain capture must be the same operation, not a second one.
+      const capture = this.captures.get(original) ?? {
+         key: crypto.randomUUID(),
+         payload: {
+            traceId: this.newTraceId(),
+            originalTraceId: original.traceId,
+            bin: original.bin,
+            amount: original.amount,
+            currency: original.currency,
+            merchantId: original.merchantId,
+            terminalId: original.terminalId,
+            stan: this.newStan()
+         }
+      };
+      this.captures.set(original, capture);
+
+      this.isSending = true;
+      this.appendLog(`>>> Captura (0200) de TraceId: ${original.traceId}`, 'text-primary-light');
+      this.switchService.simulateCapture(capture.payload, capture.key).subscribe({
+         next: (res: any) => {
+            this.isSending = false;
+            if (res.status === 'CAPTURED') {
+               this.appendLog('<<< Captura confirmada', 'text-success-light');
+            } else if (res.status === 'PENDING') {
+               this.appendLog('<<< Captura en proceso. El switch la reintenta automáticamente.', 'text-warning');
+            } else if (res.status === 'DECLINED') {
+               this.appendLog(`<<< Captura rechazada (${res.responseCode})`, 'text-danger-light');
+            } else {
+               this.appendLog('<<< Captura sin confirmar. Requiere conciliación.', 'text-warning');
+            }
+         },
+         error: (err: any) => {
+            this.isSending = false;
+            this.appendLog(`!!! Error en captura: ${err.error?.message ?? err.message}`, 'text-danger-light');
+         }
+      });
+   }
+
+   private newTraceId = () => Math.random().toString(36).substring(2, 12).toUpperCase();
+   private newStan = () => Math.floor(100000 + Math.random() * 900000).toString();
+
+   // A purchase whose outcome is unknown. Sending the same form again repeats it instead of adding another.
+   private unanswered: { form: string; key: string; traceId: string; stan: string } | null = null;
 
    sendSimulation() {
       // The template already withholds the form, so reaching here means something
@@ -304,29 +376,42 @@ export class SimulatorComponent {
 
       this.isSending = true;
       const mti = this.source === 'POS' ? '0100' : '0200';
-      const traceId = Math.random().toString(36).substring(2, 12).toUpperCase();
-      const stan = Math.floor(100000 + Math.random() * 900000).toString();
+      const form = JSON.stringify([this.source, this.selectedCardId, this.panToken, this.bin, this.amount, this.mcc, this.countryCode, this.pin]);
+      const attempt = this.unanswered?.form === form
+         ? this.unanswered
+         : { form, key: crypto.randomUUID(), traceId: this.newTraceId(), stan: this.newStan() };
+      const { traceId, stan } = attempt;
 
-      const payload = {
+      const ownCard = !!this.selectedCardId;
+      const common = {
          traceId: traceId,
          bin: this.bin,
          amount: this.amount,
          currency: '840',
          merchantId: 'MERCHDEMO001',
          terminalId: 'TERM0001',
-         stan: stan,
+         stan: stan
+      };
+      const payload = ownCard ? {
+         ...common,
+         cardToken: this.panToken,
+         mcc: this.mcc,
+         countryCode: this.countryCode
+      } : {
+         ...common,
          pan: this.panToken.startsWith('TPAN_') ? null : this.panToken,
          tokenPan: this.panToken.startsWith('TPAN_') ? this.panToken : null,
          expiryYyMm: '2912',
-         cardId: this.selectedCardId || null,
+         cardId: null,
          pinBlock: this.pin || null
       };
 
       this.appendLog(`>>> Inyectando Socket Virtual ISO ${mti} [STAN: ${stan}]`, 'text-primary-light');
-      this.appendLog(`>>> Payload: DE2=${this.panToken}, DE4=${this.amount}, DE11=${stan}`, 'text-muted');
+      this.appendLog(`>>> Payload: DE2=${ownCard ? '(token de bóveda)' : this.panToken}, DE4=${this.amount}, DE11=${stan}`, 'text-muted');
 
-      this.switchService.simulateAuthorize(payload).subscribe({
+      this.switchService.simulateAuthorize(payload, attempt.key).subscribe({
          next: (res: any) => {
+            this.unanswered = null;
             this.isSending = false;
             this.appendLog(`<<< RESP_MTI: ${parseInt(mti) + 10} [TRANS: ${res.traceId}]`);
             if (res.responseCode === '00') {
@@ -340,7 +425,9 @@ export class SimulatorComponent {
          },
          error: (err: any) => {
             this.isSending = false;
-            this.appendLog(`!!! Error crítico en socket: ${err.message || 'Timeout/Connection Refused'}`, 'text-danger-light');
+            // A 4xx is a final answer. Anything else leaves the purchase in doubt.
+            this.unanswered = err.status >= 400 && err.status < 500 ? null : attempt;
+            this.appendLog(`!!! Error crítico en socket: ${err.error?.message || err.message || 'Timeout/Connection Refused'}`, 'text-danger-light');
             this.appendLog(`==> Verifique que IsoSwitch esté disponible y reinténtelo.`, 'text-muted');
          }
       });

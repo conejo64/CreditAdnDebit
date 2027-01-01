@@ -27,3 +27,11 @@ cf5a861d1ef1ca1872be4012eba56d8e74cf88eb:backend/services/CardVault/tests/CardVa
 # key material on that line or anywhere in the file; the wording was changed
 # in the following commit, but the scanner still walks this original commit.
 f87d7aa25231455ceddc0abc1fe7d16bd37ab529:docs/runbooks/jwt-asymmetric-keys.md:private-key:31
+
+# Made-up event id in a logging test. The test asserts that the id, unlike the
+# rest of the event, is the only value the error log repeats.
+f308dda16907feda5f3b674f2e4128eba4b7855b:backend/services/CardVault/tests/CardVault.Tests/Messaging/SwitchTxnConsumerEventLoggingTests.cs:generic-api-key:60
+
+# Made-up card token (sequential hex digits) shared by the issuer route tests.
+# It exists in no vault and is only sent to a fake CardVault.
+bef1032ba2f3872b8082c67d97d5166c78861aa5:backend/services/IsoSwitch/tests/IsoSwitch.IntegrationTests/Issuer/IssuerScenario.cs:generic-api-key:19

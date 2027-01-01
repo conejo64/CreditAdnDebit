@@ -8,6 +8,7 @@ using IsoSwitch.Infrastructure.Persistence;
 using IsoSwitch.Infrastructure.Persistence.Transactions;
 using IsoSwitch.Infrastructure.SwitchIso8583.Connectors;
 using IsoSwitch.Infrastructure.SwitchIso8583.Iso;
+using IsoSwitch.Infrastructure.SwitchIso8583.Routing;
 using IsoSwitch.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -68,7 +69,7 @@ public sealed class ReversalDispatchTest(PostgresFixture fixture)
         {
             await using var context = new IsoSwitchDbContext(options);
             var handler = new ReversalTransactionCommandHandler(context, registry, Substitute.For<IHsmService>(),
-                publisher, new IsoAuditService(context));
+                publisher, new IsoAuditService(context), IssuerServices.Create(context, Substitute.For<IRoutingEngineV2>()));
             return await handler.Handle(request, CancellationToken.None);
         }
 

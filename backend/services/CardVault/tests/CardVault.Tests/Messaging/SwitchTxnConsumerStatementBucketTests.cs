@@ -20,7 +20,7 @@ namespace CardVault.Tests.Messaging;
 
 /// <summary>
 /// Gate 0 / T2c. The consumer recalculates the OPEN statement after every switch event through
-/// <c>SwitchTxnConsumer.UpdateOpenStatementAsync</c>, a private mirror of the bucket rules in
+/// <c>BillingService.RecalculateOpenStatementAsync</c>, a private mirror of the bucket rules in
 /// <see cref="BillingService.GenerateStatementAsync"/>. These tests pin the buckets after a refund,
 /// a reversal and a chargeback so the two paths cannot silently diverge: credit-type entries are
 /// reported with payments (negative), never as purchases.
